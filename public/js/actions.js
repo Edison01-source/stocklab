@@ -1,0 +1,994 @@
+import {
+  ASSET_COLORS,
+  ASSET_NAMES,
+  ECO_COLOR_LABELS,
+  esc,
+  getAssetPrice,
+} from './utils.js';
+
+const SECTOR_IDS = ['keuangan', 'konsumer', 'agrikultur', 'tambang'];
+const ASSET_IDS = ['keuangan', 'konsumer', 'agrikultur', 'tambang', 'reksadana'];
+
+function renderPeekBanner(state) {
+  const peeked = state.me?.peekedEconomy;
+  if (!peeked || peeked.length === 0) return '';
+
+  return `
+    <div class="peek-banner">
+      <div class="peek-banner-head">
+        <strong>Intipan Rahasia Info Bursa (Hanya Kamu yang Lihat)</strong>
+        <span class="tag tag-gold">Minggu ${state.week}</span>
+      </div>
+      <div class="peek-grid">
+        ${peeked
+          .map(
+            (item) => `
+            <div class="eco-card eco-${esc(item.card.color)}">
+              <div class="eco-card-head">
+                <span>Slot #${item.slotIndex + 1} · ${esc(ASSET_NAMES[item.sector])}</span>
+                <span>${esc(ECO_COLOR_LABELS[item.card.color])}</span>
+              </div>
+              <div class="eco-card-body">
+                <div class="eco-card-title">${esc(item.card.title)}</div>
+                <div class="eco-card-effect">${esc(item.card.shortEffect)}</div>
+                <div class="eco-card-desc">${esc(item.card.description)}</div>
+              </div>
+            </div>
+          `
+          )
+          .join('')}
+      </div>
+    </div>
+  `;
+}
+
+export function renderPhaseStage(container, state, metadata, uiDraft, handlers) {
+  const peekHtml =
+    state.phase === 'action' || state.phase === 'sell' ? renderPeekBanner(state) : '';
+
+  if (state.phase === 'bidding') {
+    container.innerHTML = renderBiddingHtml(state, uiDraft);
+    bindBiddingEvents(container, state, uiDraft, handlers);
+    return;
+  }
+
+  if (state.phase === 'action') {
+    container.innerHTML = peekHtml + renderActionStageHtml(state, metadata);
+    bindActionStageEvents(container, state, handlers);
+    return;
+  }
+
+  if (state.phase === 'sell') {
+    container.innerHTML = peekHtml + renderSellStageHtml(state, uiDraft);
+    bindSellStageEvents(container, state, uiDraft, handlers);
+    return;
+  }
+
+  if (state.phase === 'economy') {
+    container.innerHTML = renderEconomyStageHtml(state);
+    bindEconomyStageEvents(container, handlers);
+    return;
+  }
+
+  if (state.phase === 'game_over') {
+    container.innerHTML = renderGameOverHtml(state);
+    container.querySelector('#btn-restart-lobby')?.addEventListener('click', handlers.onRestartLobby);
+  }
+}
+
+/* ==================== FASE 1: BIDDING ==================== */
+function renderBiddingHtml(state, uiDraft) {
+  const me = state.me;
+  const minBid = me.canBidZeroEmergency ? 0 : 1;
+  const maxBid = me.coins;
+  const needsDebt = maxBid < 1 && !me.canBidZeroEmergency;
+  const currentVal = Math.max(minBid, Math.min(maxBid, uiDraft.bidAmount));
+
+  const presets = [1, 2, 3, 4, 5].filter((v) => v >= minBid && v <= maxBid);
+
+  return `
+    <div class="surface-card stage-card bid-panel">
+      <div class="stage-header">
+        <div>
+          <h2>Fase Bidding Rahasia · Minggu ${state.week}</h2>
+          <p class="muted-text">
+            Semua tawaran dibayarkan ke bank. Tawaran tertinggi jalan duluan; jika seri, urutan sebelumnya lebih kecil menang.
+          </p>
+        </div>
+        <span class="tag tag-gold">Minimal Bid: ${minBid} Koin</span>
+      </div>
+
+      ${
+        me.hasSubmittedBid
+          ? `
+          <div class="turn-banner is-my-turn">
+            <div>
+              <strong>Tawaran rahasiamu (${me.myBid} koin) sudah terkunci!</strong>
+              <div style="font-size:0.84rem; opacity:0.9;">Menunggu pemain lain mengunci tawaran...</div>
+            </div>
+          </div>
+        `
+          : needsDebt
+          ? `
+          <div class="modal-section" style="background: var(--red-soft); border-color: #e4b4ae;">
+            <strong style="color: var(--red);">Koin kamu 0! Minimal bidding adalah 1 koin.</strong>
+            <p class="muted-text" style="margin: 6px 0 12px;">
+              Ambil 1 kartu Utang (+10 koin sekarang, tagihan akhir 13 koin) untuk melanjutkan bidding.
+            </p>
+            <button id="btn-bid-take-debt" class="btn btn-gold" type="button">
+              Ambil Utang (+10 Koin)
+            </button>
+          </div>
+        `
+          : `
+          <div class="bid-controls">
+            <div class="stepper">
+              <button id="btn-bid-minus" type="button" ${currentVal <= minBid ? 'disabled' : ''}>−</button>
+              <input id="input-bid-amount" type="number" min="${minBid}" max="${maxBid}" step="1" value="${currentVal}" />
+              <button id="btn-bid-plus" type="button" ${currentVal >= maxBid ? 'disabled' : ''}>+</button>
+            </div>
+
+            <div class="quick-chips">
+              ${presets
+                .map(
+                  (v) => `
+                  <button
+                    type="button"
+                    class="btn btn-sm ${currentVal === v ? 'btn-primary' : 'btn-secondary'} btn-bid-preset"
+                    data-val="${v}"
+                  >
+                    ${v} Koin
+                  </button>
+                `
+                )
+                .join('')}
+            </div>
+
+            <button id="btn-submit-bid" class="btn btn-primary" type="button">
+              Kunci Tawaran (${currentVal} Koin)
+            </button>
+          </div>
+          <p class="muted-text" style="font-size:0.82rem;">
+            Saldo koinmu saat ini: <strong>${me.coins} koin</strong> (sisa setelah bid: <strong>${me.coins - currentVal} koin</strong>).
+          </p>
+        `
+      }
+
+      <div>
+        <div style="font-weight:600; font-size:0.85rem; margin-bottom:8px;">Status Pemain:</div>
+        <div class="bid-status-grid">
+          ${state.players
+            .map(
+              (p) => `
+              <div class="bid-status-tile ${p.hasSubmittedBid ? 'ready' : ''}">
+                <span>${esc(p.name)}</span>
+                <strong>${p.hasSubmittedBid ? 'Siap ✓' : 'Menunggu'}</strong>
+              </div>
+            `
+            )
+            .join('')}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function bindBiddingEvents(container, state, uiDraft, handlers) {
+  const me = state.me;
+  const minBid = me.canBidZeroEmergency ? 0 : 1;
+  const maxBid = me.coins;
+
+  const updateVal = (next) => {
+    const clamped = Math.max(minBid, Math.min(maxBid, Math.floor(Number(next) || minBid)));
+    uiDraft.bidAmount = clamped;
+    handlers.onRerender();
+  };
+
+  container.querySelector('#btn-bid-take-debt')?.addEventListener('click', handlers.onTakeDebt);
+  container.querySelector('#btn-bid-minus')?.addEventListener('click', () => updateVal(uiDraft.bidAmount - 1));
+  container.querySelector('#btn-bid-plus')?.addEventListener('click', () => updateVal(uiDraft.bidAmount + 1));
+
+  container.querySelector('#input-bid-amount')?.addEventListener('change', (e) => {
+    updateVal(e.target.value);
+  });
+
+  container.querySelectorAll('.btn-bid-preset').forEach((btn) => {
+    btn.addEventListener('click', () => updateVal(btn.getAttribute('data-val')));
+  });
+
+  container.querySelector('#btn-submit-bid')?.addEventListener('click', () => {
+    const val = Math.max(minBid, Math.min(maxBid, Math.floor(uiDraft.bidAmount)));
+    handlers.onSubmitBid(val);
+  });
+}
+
+/* ==================== FASE 2: BURSA / AKSI ==================== */
+function renderActionStageHtml(state, metadata) {
+  const me = state.me;
+  const isMyTurn = state.activePlayerId === me.id;
+  const activePlayer = state.players.find((p) => p.id === state.activePlayerId);
+  const actionsMeta = metadata?.actions ?? {};
+
+  return `
+    <div class="surface-card stage-card">
+      <div class="stage-header">
+        <div>
+          <h2>Meja Bursa · Minggu ${state.week}</h2>
+          <p class="muted-text">
+            Pilih 1 kartu terbuka untuk <strong>Disimpan sebagai Saham</strong> atau <strong>Dipakai Kartu Aksinya</strong> (gratis, sudah dibayar saat bidding).
+          </p>
+        </div>
+        <span class="tag tag-emerald">Tersisa ${state.marketCards.length} Kartu</span>
+      </div>
+
+      ${
+        state.lastBiddingResults.length > 0
+          ? `
+          <div class="bid-results-strip" style="margin-bottom: 12px;">
+            <strong>Hasil Bidding:</strong>
+            ${state.lastBiddingResults
+              .map(
+                (r) =>
+                  `<span class="tag">#${r.newRank} ${esc(r.playerName)} (${r.bid} koin)</span>`
+              )
+              .join('')}
+          </div>
+        `
+          : ''
+      }
+
+      <div class="turn-banner ${isMyTurn ? 'is-my-turn' : ''}">
+        <div>
+          <strong>
+            ${
+              isMyTurn
+                ? 'Giliran Kamu! Klik salah satu kartu di bursa.'
+                : me.isSkippedThisActionPhase
+                ? `Kamu di-skip (Quickbuy). Giliran: ${esc(activePlayer?.name ?? '-')}`
+                : `Menunggu giliran ${esc(activePlayer?.name ?? '-')}...`
+            }
+          </strong>
+        </div>
+        <span class="tag ${isMyTurn ? 'tag-gold' : ''}">
+          ${isMyTurn ? 'Aksi Aktif' : 'Menunggu'}
+        </span>
+      </div>
+
+      <div class="market-cards-grid">
+        ${state.marketCards
+          .map((card) => {
+            const actionInfo = actionsMeta[card.action] ?? {
+              title: card.action,
+              shortDesc: '',
+            };
+            const price = getAssetPrice(state, card.sector);
+            return `
+              <button
+                type="button"
+                class="market-card btn-pick-market-card"
+                data-card-id="${esc(card.id)}"
+                ${isMyTurn ? '' : 'disabled'}
+              >
+                <div class="market-card-band" style="background:${ASSET_COLORS[card.sector]}">
+                  <span>${esc(ASSET_NAMES[card.sector])}</span>
+                  <span style="font-family:var(--font-mono);">Rp ${price}</span>
+                </div>
+                <div class="market-card-body">
+                  <div class="market-card-action">${esc(actionInfo.title)}</div>
+                  <div class="market-card-desc">${esc(actionInfo.shortDesc)}</div>
+                </div>
+                <div class="market-card-footer">
+                  ${isMyTurn ? 'Pilih: Simpan Saham / Pakai Aksi →' : 'Kartu Terbuka di Bursa'}
+                </div>
+              </button>
+            `;
+          })
+          .join('')}
+      </div>
+    </div>
+  `;
+}
+
+function bindActionStageEvents(container, state, handlers) {
+  container.querySelectorAll('.btn-pick-market-card').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cardId = btn.getAttribute('data-card-id');
+      const card = state.marketCards.find((c) => c.id === cardId);
+      if (card) handlers.onOpenCardModal(card);
+    });
+  });
+}
+
+/* ==================== MODAL KEPUTUSAN KARTU BURSA ==================== */
+export function renderCardDecisionModal(container, state, metadata, card, modalState, handlers) {
+  const me = state.me;
+  const myPlayer = state.players.find((p) => p.id === me.id);
+  const actionsMeta = metadata?.actions ?? {};
+  const actionInfo = actionsMeta[card.action] ?? { title: card.action, fullDesc: '' };
+
+  const currentOwned = myPlayer.shares[card.sector] ?? 0;
+  const isTradingFeeCard = card.action === 'trading_fee';
+  const keepFee = isTradingFeeCard ? currentOwned + 1 : 0;
+  const canAffordKeep = me.coins >= keepFee || me.debts >= me.maxDebts;
+
+  // Build specific action controls
+  let actionControlHtml = '';
+  let canExecuteAction = true;
+  let actionDisabledReason = '';
+
+  if (card.action === 'info_bursa') {
+    actionControlHtml = `
+      <p class="muted-text" style="margin-bottom: 10px;">
+        Dapatkan <strong>+2 koin</strong> dari bank dan langsung mengintip <strong>2 kartu ekonomi paling atas</strong> untuk Minggu ${state.week}.
+      </p>
+    `;
+  } else if (card.action === 'rumor') {
+    const selSector = modalState.targetSector ?? state.sectorOrder[0];
+    const secView = state.sectors[selSector];
+    const canUp = secView.trackIndex + 1 < secView.track.length;
+    const canDown = secView.trackIndex - 1 >= 0;
+    const dir = modalState.direction ?? (canUp ? 1 : -1);
+    const validDir = (dir === 1 && canUp) || (dir === -1 && canDown);
+    if (!validDir) {
+      canExecuteAction = false;
+      actionDisabledReason = 'Arah tidak valid karena Rumor tidak boleh memicu Crash/Split.';
+    }
+
+    actionControlHtml = `
+      <div class="form-group" style="margin-bottom:10px;">
+        <label for="rumor-sector-select">Target Sektor (bebas, selain Reksadana)</label>
+        <select id="rumor-sector-select">
+          ${state.sectorOrder
+            .map(
+              (s) => `
+              <option value="${s}" ${selSector === s ? 'selected' : ''}>
+                ${esc(ASSET_NAMES[s])} (Harga saat ini: ${state.sectors[s].price})
+              </option>
+            `
+            )
+            .join('')}
+        </select>
+      </div>
+      <div style="display:flex; gap:8px;">
+        <button
+          type="button"
+          class="btn btn-sm ${dir === 1 ? 'btn-primary' : 'btn-secondary'} btn-rumor-dir"
+          data-dir="1"
+          ${canUp ? '' : 'disabled'}
+        >
+          ▲ Naik +1 (${canUp ? secView.track[secView.trackIndex + 1] : 'Batas Split'})
+        </button>
+        <button
+          type="button"
+          class="btn btn-sm ${dir === -1 ? 'btn-danger' : 'btn-secondary'} btn-rumor-dir"
+          data-dir="-1"
+          ${canDown ? '' : 'disabled'}
+        >
+          ▼ Turun -1 (${canDown ? secView.track[secView.trackIndex - 1] : 'Batas Crash'})
+        </button>
+      </div>
+    `;
+  } else if (card.action === 'quickbuy') {
+    const otherCards = state.marketCards.filter((c) => c.id !== card.id);
+    const picked = modalState.quickbuyCardIds ?? [];
+
+    // Hitung estimasi Trading Fee untuk kartu terpilih
+    const tempShares = { ...myPlayer.shares };
+    let estFee = 0;
+    for (const pid of picked) {
+      const c = otherCards.find((x) => x.id === pid);
+      if (c) {
+        tempShares[c.sector] += 1;
+        if (c.action === 'trading_fee') estFee += tempShares[c.sector];
+      }
+    }
+
+    if (otherCards.length < 2) {
+      canExecuteAction = false;
+      actionDisabledReason = 'Butuh minimal 2 kartu lain di meja bursa untuk memakai Quickbuy.';
+    } else if (picked.length !== 2) {
+      canExecuteAction = false;
+      actionDisabledReason = `Pilih tepat 2 kartu lain di bawah (${picked.length}/2 dipilih).`;
+    } else if (estFee > me.coins && me.debts < me.maxDebts) {
+      canExecuteAction = false;
+      actionDisabledReason = `Koin tidak cukup untuk biaya Trading Fee (${estFee} koin). Ambil Utang dulu atau pilih kartu lain.`;
+    }
+
+    actionControlHtml = `
+      <p class="muted-text" style="font-size:0.84rem;">
+        Pilih <strong>2 kartu lain</strong> di meja untuk langsung disimpan sebagai saham. Giliranmu selanjutnya di Fase Bursa ini akan di-skip.
+      </p>
+      <div class="option-grid">
+        ${otherCards
+          .map((c) => {
+            const isSel = picked.includes(c.id);
+            return `
+              <button
+                type="button"
+                class="pickable-card btn-toggle-qb ${isSel ? 'selected' : ''}"
+                data-cid="${esc(c.id)}"
+              >
+                <div style="font-weight:700; color:${ASSET_COLORS[c.sector]}">
+                  ${esc(ASSET_NAMES[c.sector])}
+                </div>
+                <div style="font-size:0.78rem; color:var(--ink-secondary);">
+                  ${esc(actionsMeta[c.action]?.title ?? c.action)}
+                  ${c.action === 'trading_fee' ? ' (Kena Trading Fee!)' : ''}
+                </div>
+              </button>
+            `;
+          })
+          .join('')}
+      </div>
+      ${
+        estFee > 0
+          ? `<p style="margin-top:8px; font-size:0.82rem; color:var(--red); font-weight:600;">Estimasi biaya Trading Fee dari pilihanmu: ${estFee} koin</p>`
+          : ''
+      }
+    `;
+  } else if (card.action === 'trading_fee') {
+    const ownedAssets = ASSET_IDS.filter((a) => (myPlayer.shares[a] ?? 0) > 0);
+    if (ownedAssets.length === 0) {
+      canExecuteAction = false;
+      actionDisabledReason = 'Kamu belum memiliki saham apa pun untuk dijual.';
+      actionControlHtml = `<p class="muted-text">Kamu belum memiliki saham yang bisa dijual saat ini.</p>`;
+    } else {
+      const selAsset = ownedAssets.includes(modalState.sellAsset)
+        ? modalState.sellAsset
+        : ownedAssets[0];
+      const maxQty = myPlayer.shares[selAsset];
+      const qty = Math.max(1, Math.min(maxQty, modalState.sellQuantity ?? maxQty));
+      const unitPrice = getAssetPrice(state, selAsset);
+
+      actionControlHtml = `
+        <div class="form-group" style="margin-bottom:10px;">
+          <label for="tf-asset-select">Pilih 1 Sektor untuk Dijual Sebelum Fase Jual</label>
+          <select id="tf-asset-select">
+            ${ownedAssets
+              .map(
+                (a) => `
+                <option value="${a}" ${selAsset === a ? 'selected' : ''}>
+                  ${esc(ASSET_NAMES[a])} — Punya ${myPlayer.shares[a]} lbr (Harga ${getAssetPrice(state, a)})
+                </option>
+              `
+              )
+              .join('')}
+          </select>
+        </div>
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+          <div class="stepper">
+            <button id="btn-tf-minus" type="button" ${qty <= 1 ? 'disabled' : ''}>−</button>
+            <input id="input-tf-qty" type="number" min="1" max="${maxQty}" value="${qty}" readonly />
+            <button id="btn-tf-plus" type="button" ${qty >= maxQty ? 'disabled' : ''}>+</button>
+          </div>
+          <div style="font-family:var(--font-mono); font-weight:700; color:var(--emerald-dark);">
+            Hasil: +${qty * unitPrice} Koin
+          </div>
+        </div>
+      `;
+    }
+  } else if (card.action === 'akuisisi') {
+    const validTargets = [];
+    for (const p of state.players) {
+      if (p.id === me.id) continue;
+      for (const s of SECTOR_IDS) {
+        if (p.shares[s] >= 1 && myPlayer.shares[s] >= p.shares[s]) {
+          validTargets.push({
+            key: `${p.id}::${s}`,
+            targetPlayerId: p.id,
+            targetName: p.name,
+            sector: s,
+            targetCount: p.shares[s],
+            myCount: myPlayer.shares[s],
+            comp: Math.floor(state.sectors[s].price / 2),
+          });
+        }
+      }
+    }
+
+    if (validTargets.length === 0) {
+      canExecuteAction = false;
+      actionDisabledReason =
+        'Belum ada target valid. Kamu harus memiliki jumlah saham ≥ milik lawan pada sektor yang sama (kecuali Reksadana).';
+      actionControlHtml = `<p class="muted-text">${esc(actionDisabledReason)}</p>`;
+    } else {
+      const selKey =
+        modalState.akuisisiKey && validTargets.some((t) => t.key === modalState.akuisisiKey)
+          ? modalState.akuisisiKey
+          : validTargets[0].key;
+      actionControlHtml = `
+        <p class="muted-text" style="font-size:0.83rem; margin-bottom:8px;">
+          Pilih 1 target Akuisisi. Bank akan membayar kompensasi ⌊harga/2⌋ kepada korban:
+        </p>
+        <div style="display:flex; flex-direction:column; gap:6px;">
+          ${validTargets
+            .map(
+              (t) => `
+              <button
+                type="button"
+                class="pickable-card btn-pick-akuisisi ${selKey === t.key ? 'selected' : ''}"
+                data-key="${esc(t.key)}"
+              >
+                <strong>${esc(t.targetName)}</strong> · 1 saham
+                <strong style="color:${ASSET_COLORS[t.sector]}">${esc(ASSET_NAMES[t.sector])}</strong>
+                <div style="font-size:0.78rem; color:var(--ink-secondary);">
+                  Sahammu ${t.myCount} ≥ ${t.targetCount} milik lawan · Kompensasi bank ke korban: ${t.comp} koin
+                </div>
+              </button>
+            `
+            )
+            .join('')}
+        </div>
+      `;
+    }
+  }
+
+  container.innerHTML = `
+    <div class="modal-header">
+      <div>
+        <span class="share-chip" style="background:${ASSET_COLORS[card.sector]}; margin-bottom:6px; display:inline-block;">
+          ${esc(ASSET_NAMES[card.sector])} · Harga ${getAssetPrice(state, card.sector)}
+        </span>
+        <h2>Kartu ${esc(actionInfo.title)}</h2>
+      </div>
+      <button id="btn-close-action-modal" class="btn btn-ghost btn-sm" type="button">Batal</button>
+    </div>
+
+    <div class="modal-section">
+      <h3 style="font-size:1rem; margin-bottom:4px;">Opsi 1 · Simpan sebagai Saham ${esc(ASSET_NAMES[card.sector])}</h3>
+      <p class="muted-text" style="font-size:0.84rem; margin-bottom:10px;">
+        Menambah +1 lembar saham ${esc(ASSET_NAMES[card.sector])} ke portofoliomu (saat ini: ${currentOwned} → ${currentOwned + 1} lbr).
+      </p>
+      ${
+        isTradingFeeCard
+          ? `
+          <p style="font-size:0.84rem; color:var(--red); font-weight:600; margin-bottom:10px;">
+            Kartu Trading Fee: bila disimpan, kamu wajib langsung membayar <strong>${keepFee} koin</strong> (1 koin × ${currentOwned + 1} saham ${esc(ASSET_NAMES[card.sector])}).
+          </p>
+        `
+          : ''
+      }
+      <button
+        id="btn-confirm-keep"
+        class="btn btn-secondary btn-full"
+        type="button"
+        ${canAffordKeep ? '' : 'disabled'}
+      >
+        Simpan 1 Saham ${esc(ASSET_NAMES[card.sector])}${keepFee > 0 ? ` (Bayar ${keepFee} Koin)` : ''}
+      </button>
+      ${
+        !canAffordKeep
+          ? `<p style="font-size:0.78rem; color:var(--red); margin-top:6px;">Koin tidak cukup. Ambil Utang di bar atas atau pakai sebagai kartu aksi.</p>`
+          : ''
+      }
+    </div>
+
+    <div class="modal-section">
+      <h3 style="font-size:1rem; margin-bottom:4px;">Opsi 2 · Gunakan Aksi "${esc(actionInfo.title)}"</h3>
+      <p class="muted-text" style="font-size:0.82rem; margin-bottom:12px;">${esc(actionInfo.fullDesc)}</p>
+      ${actionControlHtml}
+      ${
+        actionDisabledReason
+          ? `<p style="font-size:0.8rem; color:var(--red); margin-top:8px;">${esc(actionDisabledReason)}</p>`
+          : ''
+      }
+      <button
+        id="btn-confirm-action"
+        class="btn btn-primary btn-full"
+        style="margin-top:12px;"
+        type="button"
+        ${canExecuteAction ? '' : 'disabled'}
+      >
+        Jalankan Aksi ${esc(actionInfo.title)}
+      </button>
+    </div>
+  `;
+
+  container.querySelector('#btn-close-action-modal')?.addEventListener('click', handlers.onClose);
+
+  container.querySelector('#btn-confirm-keep')?.addEventListener('click', () => {
+    handlers.onSubmit({ cardId: card.id, mode: 'keep' });
+  });
+
+  // Bind card-specific controls
+  container.querySelector('#rumor-sector-select')?.addEventListener('change', (e) => {
+    const sector = e.target.value;
+    const secView = state.sectors[sector];
+    modalState.targetSector = sector;
+    modalState.direction = secView.trackIndex + 1 < secView.track.length ? 1 : -1;
+    handlers.onUpdateModal();
+  });
+
+  container.querySelectorAll('.btn-rumor-dir').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      modalState.direction = Number(btn.getAttribute('data-dir'));
+      handlers.onUpdateModal();
+    });
+  });
+
+  container.querySelectorAll('.btn-toggle-qb').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cid = btn.getAttribute('data-cid');
+      const cur = [...(modalState.quickbuyCardIds ?? [])];
+      const idx = cur.indexOf(cid);
+      if (idx >= 0) {
+        cur.splice(idx, 1);
+      } else if (cur.length < 2) {
+        cur.push(cid);
+      } else {
+        cur.shift();
+        cur.push(cid);
+      }
+      modalState.quickbuyCardIds = cur;
+      handlers.onUpdateModal();
+    });
+  });
+
+  container.querySelector('#tf-asset-select')?.addEventListener('change', (e) => {
+    modalState.sellAsset = e.target.value;
+    modalState.sellQuantity = myPlayer.shares[e.target.value];
+    handlers.onUpdateModal();
+  });
+
+  container.querySelector('#btn-tf-minus')?.addEventListener('click', () => {
+    const asset = modalState.sellAsset ?? ASSET_IDS.find((a) => myPlayer.shares[a] > 0);
+    const cur = modalState.sellQuantity ?? myPlayer.shares[asset];
+    modalState.sellAsset = asset;
+    modalState.sellQuantity = Math.max(1, cur - 1);
+    handlers.onUpdateModal();
+  });
+
+  container.querySelector('#btn-tf-plus')?.addEventListener('click', () => {
+    const asset = modalState.sellAsset ?? ASSET_IDS.find((a) => myPlayer.shares[a] > 0);
+    const cur = modalState.sellQuantity ?? myPlayer.shares[asset];
+    modalState.sellAsset = asset;
+    modalState.sellQuantity = Math.min(myPlayer.shares[asset], cur + 1);
+    handlers.onUpdateModal();
+  });
+
+  container.querySelectorAll('.btn-pick-akuisisi').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      modalState.akuisisiKey = btn.getAttribute('data-key');
+      handlers.onUpdateModal();
+    });
+  });
+
+  container.querySelector('#btn-confirm-action')?.addEventListener('click', () => {
+    const payload = { cardId: card.id, mode: 'use_action' };
+    if (card.action === 'rumor') {
+      const sector = modalState.targetSector ?? state.sectorOrder[0];
+      const secView = state.sectors[sector];
+      payload.targetSector = sector;
+      payload.direction =
+        modalState.direction ?? (secView.trackIndex + 1 < secView.track.length ? 1 : -1);
+    } else if (card.action === 'quickbuy') {
+      payload.quickbuyCardIds = modalState.quickbuyCardIds;
+    } else if (card.action === 'trading_fee') {
+      const ownedAssets = ASSET_IDS.filter((a) => (myPlayer.shares[a] ?? 0) > 0);
+      const asset = ownedAssets.includes(modalState.sellAsset)
+        ? modalState.sellAsset
+        : ownedAssets[0];
+      payload.sellAsset = asset;
+      payload.sellQuantity = modalState.sellQuantity ?? myPlayer.shares[asset];
+    } else if (card.action === 'akuisisi') {
+      let chosenKey = modalState.akuisisiKey;
+      if (!chosenKey) {
+        const firstBtn = container.querySelector('.btn-pick-akuisisi');
+        chosenKey = firstBtn?.getAttribute('data-key');
+      }
+      if (chosenKey) {
+        const [targetPlayerId, targetSector] = chosenKey.split('::');
+        payload.targetPlayerId = targetPlayerId;
+        payload.targetSector = targetSector;
+      }
+    }
+    handlers.onSubmit(payload);
+  });
+}
+
+/* ==================== FASE 3: FASE JUAL ==================== */
+function renderSellStageHtml(state, uiDraft) {
+  const me = state.me;
+  const myPlayer = state.players.find((p) => p.id === me.id);
+  const ownedAssets = ASSET_IDS.filter((a) => (myPlayer.shares[a] ?? 0) > 0);
+
+  let totalRevenue = 0;
+  for (const a of ownedAssets) {
+    const q = Math.min(myPlayer.shares[a], uiDraft.sellOrders[a] ?? 0);
+    totalRevenue += q * getAssetPrice(state, a);
+  }
+
+  return `
+    <div class="surface-card stage-card">
+      <div class="stage-header">
+        <div>
+          <h2>Fase Jual · Minggu ${state.week} (Sebelum Kartu Ekonomi)</h2>
+          <p class="muted-text">
+            Jual saham yang ingin kamu cairkan pada harga saat ini sebelum 4 kartu Ekonomi dibuka.
+          </p>
+        </div>
+        <span class="tag tag-gold">Simultan</span>
+      </div>
+
+      ${
+        me.hasConfirmedSell
+          ? `
+          <div class="turn-banner is-my-turn">
+            <strong>Keputusan Fase Jualmu sudah dikonfirmasi!</strong>
+            <span>Menunggu pemain lain selesai...</span>
+          </div>
+        `
+          : ownedAssets.length === 0
+          ? `
+          <div class="modal-section">
+            <p class="muted-text" style="margin-bottom:12px;">
+              Kamu belum memiliki saham untuk dijual minggu ini.
+            </p>
+            <button id="btn-confirm-sell" class="btn btn-primary" type="button">
+              Lanjut ke Fase Ekonomi
+            </button>
+          </div>
+        `
+          : `
+          <div class="sell-list">
+            ${ownedAssets
+              .map((asset) => {
+                const maxQty = myPlayer.shares[asset];
+                const qty = Math.min(maxQty, uiDraft.sellOrders[asset] ?? 0);
+                const price = getAssetPrice(state, asset);
+                return `
+                  <div class="sell-row">
+                    <div>
+                      <span class="share-chip" style="background:${ASSET_COLORS[asset]}">
+                        ${esc(ASSET_NAMES[asset])}
+                      </span>
+                      <span style="margin-left:8px; font-weight:600;">
+                        Punya ${maxQty} lbr · Harga ${price} koin/lbr
+                      </span>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:8px;">
+                      <div class="stepper">
+                        <button type="button" class="btn-sell-step" data-asset="${asset}" data-delta="-1" ${qty <= 0 ? 'disabled' : ''}>−</button>
+                        <input type="number" value="${qty}" readonly />
+                        <button type="button" class="btn-sell-step" data-asset="${asset}" data-delta="1" ${qty >= maxQty ? 'disabled' : ''}>+</button>
+                      </div>
+                      <button type="button" class="btn btn-ghost btn-sm btn-sell-all" data-asset="${asset}" data-max="${maxQty}">
+                        Semua
+                      </button>
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+
+          <div class="sell-summary-bar">
+            <div>
+              <div style="font-size:0.82rem; color:var(--ink-secondary);">Estimasi Hasil Jual</div>
+              <div style="font-family:var(--font-mono); font-size:1.2rem; font-weight:700; color:#6b4508;">
+                +${totalRevenue} Koin
+              </div>
+            </div>
+            <button id="btn-confirm-sell" class="btn btn-primary" type="button">
+              ${totalRevenue > 0 ? `Konfirmasi Jual (+${totalRevenue} Koin)` : 'Tahan Semua Saham (Tidak Jual)'}
+            </button>
+          </div>
+        `
+      }
+    </div>
+  `;
+}
+
+function bindSellStageEvents(container, state, uiDraft, handlers) {
+  const myPlayer = state.players.find((p) => p.id === state.me.id);
+
+  container.querySelectorAll('.btn-sell-step').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const asset = btn.getAttribute('data-asset');
+      const delta = Number(btn.getAttribute('data-delta'));
+      const maxQty = myPlayer.shares[asset] ?? 0;
+      const next = Math.max(0, Math.min(maxQty, (uiDraft.sellOrders[asset] ?? 0) + delta));
+      uiDraft.sellOrders[asset] = next;
+      handlers.onRerender();
+    });
+  });
+
+  container.querySelectorAll('.btn-sell-all').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const asset = btn.getAttribute('data-asset');
+      const maxQty = Number(btn.getAttribute('data-max'));
+      uiDraft.sellOrders[asset] = (uiDraft.sellOrders[asset] ?? 0) === maxQty ? 0 : maxQty;
+      handlers.onRerender();
+    });
+  });
+
+  container.querySelector('#btn-confirm-sell')?.addEventListener('click', () => {
+    handlers.onSubmitSell({ ...uiDraft.sellOrders });
+  });
+}
+
+/* ==================== FASE 4: EKONOMI ==================== */
+function renderEconomyStageHtml(state) {
+  const summary = state.lastEconomySummary;
+  if (!summary) return '';
+  const me = state.me;
+  const amReady = summary.readyPlayerIds.includes(me.id);
+  const humanPlayers = state.players.filter((p) => !p.isBot && p.connected);
+  const readyHumans = humanPlayers.filter((p) => summary.readyPlayerIds.includes(p.id)).length;
+  const isFinalWeek = state.week >= state.maxWeeks;
+
+  return `
+    <div class="surface-card stage-card">
+      <div class="stage-header">
+        <div>
+          <h2>Hasil Fase Ekonomi · Minggu ${summary.week}</h2>
+          <p class="muted-text">
+            Kartu Ungu dijalankan sesuai prioritas, lalu kartu reguler, kemudian Reksadana diperbarui (${summary.reksadanaBefore} → ${summary.reksadanaAfter}).
+          </p>
+        </div>
+        <span class="tag tag-purple">Siap: ${readyHumans}/${humanPlayers.length}</span>
+      </div>
+
+      <div class="economy-cards-grid">
+        ${summary.slots
+          .map((slot) => {
+            const card = slot.finalCard;
+            return `
+              <div class="eco-card eco-${esc(card.color)}">
+                <div class="eco-card-head">
+                  <span>${esc(ASSET_NAMES[slot.sector])}</span>
+                  <span>${esc(ECO_COLOR_LABELS[card.color])}</span>
+                </div>
+                <div class="eco-card-body">
+                  <div class="eco-card-title">${esc(card.title)}</div>
+                  <div class="eco-card-effect">${esc(card.shortEffect)}</div>
+                  ${
+                    slot.swappedFromSector
+                      ? `<span class="tag tag-purple">Tukar dari ${esc(ASSET_NAMES[slot.swappedFromSector])}</span>`
+                      : ''
+                  }
+                  ${
+                    slot.copiedFromSector
+                      ? `<span class="tag tag-purple">Salin ${esc(ASSET_NAMES[slot.copiedFromSector])}</span>`
+                      : ''
+                  }
+                  <div class="eco-card-desc">${esc(card.description)}</div>
+                  <div class="eco-price-delta">
+                    Harga: ${slot.priceBefore} → ${slot.priceAfter}
+                    ${slot.triggeredCrash ? '<span class="tag tag-red">CRASH!</span>' : ''}
+                    ${slot.triggeredSplit ? '<span class="tag tag-emerald">SPLIT ×2!</span>' : ''}
+                  </div>
+                </div>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+
+      <h3 style="font-size:0.96rem; margin-bottom:8px;">Urutan Efek yang Dijalankan:</h3>
+      <div class="eco-events-list">
+        ${summary.events
+          .map(
+            (ev) => `
+            <div class="eco-event-item cat-${esc(ev.category)}">
+              <strong>${esc(ev.title)}:</strong> ${esc(ev.detail)}
+            </div>
+          `
+          )
+          .join('')}
+      </div>
+
+      <div style="display:flex; gap:10px; flex-wrap:wrap;">
+        <button
+          id="btn-economy-ready"
+          class="btn btn-primary"
+          type="button"
+          ${amReady ? 'disabled' : ''}
+        >
+          ${
+            amReady
+              ? 'Sudah Siap ✓ (Menunggu pemain lain)'
+              : isFinalWeek
+              ? 'Siap Lihat Klasemen Akhir'
+              : `Siap Lanjut ke Minggu ${state.week + 1}`
+          }
+        </button>
+        ${
+          me.isHost
+            ? `
+            <button id="btn-economy-force" class="btn btn-secondary" type="button">
+              ${isFinalWeek ? 'Host: Hitung Skor Sekarang' : `Host: Mulai Minggu ${state.week + 1} Sekarang`}
+            </button>
+          `
+            : ''
+        }
+      </div>
+    </div>
+  `;
+}
+
+function bindEconomyStageEvents(container, handlers) {
+  container.querySelector('#btn-economy-ready')?.addEventListener('click', () => {
+    handlers.onConfirmEconomy(false);
+  });
+  container.querySelector('#btn-economy-force')?.addEventListener('click', () => {
+    handlers.onConfirmEconomy(true);
+  });
+}
+
+/* ==================== GAME OVER ==================== */
+function renderGameOverHtml(state) {
+  const winner = state.finalStandings[0];
+  const isHost = Boolean(state.me?.isHost);
+
+  return `
+    <div class="surface-card stage-card">
+      <div class="stage-header">
+        <div>
+          <p class="eyebrow">6 Minggu Selesai · Seluruh Koin Terbuka</p>
+          <h2>Pemenang: ${esc(winner?.playerName ?? '-')} (${winner?.finalScore ?? 0} Koin Bersih)</h2>
+          <p class="muted-text">
+            Seluruh saham tersisa otomatis dicairkan pada harga penutupan Minggu 6, lalu dikurangi 13 koin per kartu Utang.
+          </p>
+        </div>
+      </div>
+
+      <div style="overflow-x:auto;">
+        <table class="standings-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Pemain</th>
+              <th>Koin Tunai</th>
+              <th>Likuidasi Saham</th>
+              <th>Tagihan Utang</th>
+              <th>Total Bersih</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${state.finalStandings
+              .map(
+                (row) => `
+                <tr class="${row.rank === 1 ? 'winner-row' : ''}">
+                  <td style="font-family:var(--font-mono); font-weight:700;">#${row.rank}</td>
+                  <td>
+                    <strong>${esc(row.playerName)}</strong>
+                    ${row.isBot ? '<span class="tag tag-blue">Bot</span>' : ''}
+                    <div style="font-size:0.75rem; color:var(--ink-muted); margin-top:2px;">
+                      ${
+                        row.sharesBreakdown.length > 0
+                          ? row.sharesBreakdown
+                              .map((b) => `${ASSET_NAMES[b.asset]} ${b.count}×${b.unitPrice}`)
+                              .join(', ')
+                          : 'Tidak ada saham tersisa'
+                      }
+                    </div>
+                  </td>
+                  <td style="font-family:var(--font-mono);">${row.cashCoins}</td>
+                  <td style="font-family:var(--font-mono);">+${row.portfolioValue}</td>
+                  <td style="font-family:var(--font-mono); color:var(--red);">
+                    ${row.debts > 0 ? `-${row.debtPenalty} (${row.debts}×13)` : '0'}
+                  </td>
+                  <td style="font-family:var(--font-mono); font-size:1.05rem; font-weight:700;">
+                    ${row.finalScore} Koin
+                  </td>
+                </tr>
+              `
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+
+      ${
+        isHost
+          ? `
+          <button id="btn-restart-lobby" class="btn btn-primary" type="button">
+            Kembali ke Lobby (Main Lagi di Room Ini)
+          </button>
+        `
+          : `<p class="muted-text">Menunggu Host memulai sesi baru...</p>`
+      }
+    </div>
+  `;
+}

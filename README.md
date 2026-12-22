@@ -1,0 +1,82 @@
+# Stocklab by Money Lab — Local Multiplayer Web App
+
+Implementasi digital **Stocklab by Money Lab** untuk **3–5 pemain lintas perangkat (Wi-Fi / LAN lokal)** dengan arsitektur *server-authoritative* sehingga koin pemain, tawaran bidding, dan intipan *Info Bursa* dijaga rahasia di server.
+
+Dibangun dengan **TypeScript (Node.js 22+ native)** dan **Vanilla HTML/CSS/JS** — **tanpa perlu `npm install`** sehingga sangat ringan dibuka, di-edit, dan di-debug langsung di **Visual Studio Code**.
+
+---
+
+## Cara Menjalankan di Visual Studio Code
+
+### Prasyarat
+- **Node.js v22.6 atau lebih baru** (cek lewat terminal VS Code: `node -v`).
+
+### Langkah Cepat
+1. Buka folder `stocklab` di **Visual Studio Code**.
+2. Buka Terminal terintegrasi (`Ctrl + \``), lalu jalankan:
+   ```bash
+   npm start
+   ```
+   *(Atau gunakan `npm run dev` agar server otomatis restart saat kamu mengubah kode di `src/`.)*
+3. Terminal akan menampilkan alamat lokal dan Wi-Fi/LAN:
+   ```text
+   Laptop ini : http://localhost:3000
+   Wi-Fi/LAN  : http://192.168.1.xx:3000
+   ```
+4. **Testing lintas perangkat (HP & Laptop):**
+   - Pastikan HP/laptop teman terhubung ke **Wi-Fi yang sama** (atau hotspot HP).
+   - Buka alamat `http://192.168.1.xx:3000` di browser HP masing-masing.
+   - Host membuat room → bagikan **Kode Room** (4 huruf) atau link langsung `/?room=XXXX`.
+5. **Testing sendiri di 1 laptop:**
+   - Buka 3 tab browser ke `http://localhost:3000` (setiap tab punya sesi terpisah via `sessionStorage`), **atau**
+   - Klik **"+ Tambah Bot AI"** di dalam Lobby untuk langsung bermain melawan Bot!
+
+### Menjalankan Tes Otomatis
+```bash
+npm test
+```
+
+---
+
+## Struktur Folder
+```text
+stocklab/
+├── src/
+│   ├── shared/
+│   │   ├── types.ts          # Definisi tipe data kartu, state, aksi, payload client
+│   │   └── constants.ts      # Papan harga 4 sektor, resep 60 kartu bursa & 36 kartu ekonomi
+│   ├── server/
+│   │   ├── engine.ts         # Game engine utama Stocklab & filter privasi per pemain
+│   │   ├── bot.ts            # Bot AI untuk testing solo / campuran
+│   │   ├── roomManager.ts    # Manajemen room, reconnect token, broadcast state
+│   │   ├── ws.ts             # Server WebSocket RFC 6455 (zero-dependency)
+│   │   └── server.ts         # HTTP static server + API LAN info + WebSocket upgrade
+│   └── tests/
+│       ├── engine.test.ts    # Unit test seluruh aturan & 10 kartu Ungu
+│       └── server.test.ts    # Integration test WebSocket 3 pemain & privasi koin
+├── public/
+│   ├── index.html            # Struktur halaman utama
+│   ├── styles.css            # Desain papan bursa (Vanilla CSS responsif HP & desktop)
+│   └── js/
+│       ├── app.js            # Klien WebSocket, auto-reconnect, manajemen tampilan
+│       ├── board.js          # Papan 5 kolom harga + Reksadana + Sidebar pemain & log
+│       ├── actions.js        # UI Bidding, Bursa, Modal 5 Aksi, Fase Jual, Ekonomi, Klasemen
+│       ├── lobby.js          # UI Lobby, salin link LAN, dan Modal Panduan Aturan
+│       └── utils.js          # Helper warna, label, toast, clipboard
+└── docs/
+    └── ONLINE_MULTIPLAYER_GUIDE.md  # Panduan porting dari lokal ke online multiplayer
+```
+
+---
+
+## Ringkasan Aturan yang Diimplementasikan
+- **Modal awal**: 15 koin (rahasia).
+- **Pemain & Durasi**: 3–5 pemain, 6 minggu.
+- **Urutan Fase Mingguan**: `Bidding` → `Bursa / Aksi` → `Fase Jual` → `Fase Ekonomi`.
+- **Bidding**: kelipatan 1, minimal 1 koin (tidak boleh 0 kecuali darurat koin 0 & utang sudah 5/5), semua bid masuk bank; tie-breaker urutan sebelumnya lebih kecil jalan duluan.
+- **Papan 4 Sektor + Reksadana**:
+  - Keuangan `[1, 3, 4, 5, 6, 7, 9]`, Konsumer `[1, 2, 3, 4, 5, 6, 7, 8]`, Agrikultur `[1, 2, 4, 5, 6, 8, 9]`, Tambang `[2, 3, 5, 6, 8, 9]` (harga awal 5; 1 poin = 1 langkah papan).
+  - 4 sektor diacak di awal game; **Reksadana** selalu di tengah dengan harga `⌊(kiri + kanan) / 2⌋`.
+- **5 Kartu Aksi** (60 kartu bursa): Info Bursa, Rumor (tidak memicu Crash/Split), Quickbuy (buang kartu + ambil 2 kartu lain + skip), Trading Fee (jual 1 sektor sebelum Fase Jual, atau bayar 1 koin/saham termasuk kartu ini jika disimpan), Akuisisi (saham ≥ lawan, bukan Reksadana, kompensasi bank `⌊harga/2⌋`).
+- **36 Kartu Ekonomi**: Merah (9), Hijau (9), Biru (8), dan 10 Kartu Ungu Prioritas lengkap (Restrukturisasi, World Oil Regulation, Merger, Resesi, Tax Amnesty, Buyback, Penerbitan Saham Baru, Extra Fee, Pajak Jalan, Stimulus Ekonomi).
+- **Utang**: Kapan saja, jatah 5× per pemain (+10 koin sekarang, -13 koin di akhir game).

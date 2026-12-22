@@ -1,0 +1,378 @@
+import {
+  renderCardDecisionModal,
+  renderPhaseStage,
+} from './actions.js';
+import {
+  renderLogPanel,
+  renderPlayersPanel,
+  renderPriceBoard,
+  renderTopBar,
+} from './board.js';
+import { renderLobbyView, renderRulesModal } from './lobby.js';
+import { showToast } from './utils.js';
+
+const SESSION_KEY = 'stocklab_session_v1';
+
+let ws = null;
+let reconnectTimer = null;
+let isWsOpen = false;
+let metadata = null;
+let networkInfo = null;
+let currentState = null;
+
+// Draft state per-fase agar input lokal tidak ter-reset saat pemain lain bergerak
+const uiDraft = {
+  bidAmount: 1,
+  sellOrders: {},
+  hideCoins: false,
+  lastPhaseWeekKey: '',
+  activeRulesTab: 'flow',
+  openCardId: null,
+  cardModalState: {},
+};
+
+const els = {
+  viewEntry: document.getElementById('view-entry'),
+  viewLobby: document.getElementById('view-lobby'),
+  viewGame: document.getElementById('view-game'),
+  wsStatusEntry: document.getElementById('ws-status-entry'),
+  inputPlayerName: document.getElementById('input-player-name'),
+  inputRoomCode: document.getElementById('input-room-code'),
+  btnCreateRoom: document.getElementById('btn-create-room'),
+  btnJoinRoom: document.getElementById('btn-join-room'),
+  btnRulesEntry: document.getElementById('btn-rules-entry'),
+  gameTopbar: document.getElementById('game-topbar'),
+  priceBoard: document.getElementById('price-board'),
+  phaseStage: document.getElementById('phase-stage'),
+  playersPanel: document.getElementById('players-panel'),
+  logPanel: document.getElementById('log-panel'),
+  actionModalBackdrop: document.getElementById('action-modal-backdrop'),
+  actionModalContent: document.getElementById('action-modal-content'),
+  rulesModalBackdrop: document.getElementById('rules-modal-backdrop'),
+  rulesModalContent: document.getElementById('rules-modal-content'),
+};
+
+function saveSession(session) {
+  sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
+}
+
+function loadSession() {
+  try {
+    const raw = sessionStorage.getItem(SESSION_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function clearSession() {
+  sessionStorage.removeItem(SESSION_KEY);
+}
+
+function sendWs(type, payload = {}) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    showToast('Koneksi server belum siap. Coba sebentar lagi.', 'error');
+    return;
+  }
+  ws.send(JSON.stringify({ type, payload }));
+}
+
+function updateConnectionBadge(status, label) {
+  if (!els.wsStatusEntry) return;
+  els.wsStatusEntry.className = `connection-badge ${status}`;
+  const span = els.wsStatusEntry.querySelector('.status-label');
+  if (span) span.textContent = label;
+}
+
+function connectWebSocket() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const wsUrl = `${proto}//${window.location.host}/ws`;
+  updateConnectionBadge('', 'Menghubungkan server...');
+
+  ws = new WebSocket(wsUrl);
+
+  ws.addEventListener('open', () => {
+    isWsOpen = true;
+    updateConnectionBadge('connected', 'Terhubung ke server lokal');
+    const saved = loadSession();
+    if (saved && saved.roomCode && saved.playerId && saved.reconnectToken) {
+      sendWs('reconnect', saved);
+    }
+  });
+
+  ws.addEventListener('message', (event) => {
+    let msg;
+    try {
+      msg = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+
+    switch (msg.type) {
+      case 'session_joined':
+        saveSession({
+          roomCode: msg.roomCode,
+          playerId: msg.playerId,
+          reconnectToken: msg.reconnectToken,
+        });
+        if (msg.reconnected) {
+          showToast(`Berhasil tersambung kembali ke room ${msg.roomCode}`, 'success');
+        }
+        break;
+
+      case 'reconnect_failed':
+        clearSession();
+        currentState = null;
+        renderAll();
+        break;
+
+      case 'kicked':
+        clearSession();
+        currentState = null;
+        showToast(msg.message ?? 'Kamu dikeluarkan dari room.', 'error');
+        renderAll();
+        break;
+
+      case 'error':
+        showToast(msg.message ?? 'Terjadi kesalahan.', 'error');
+        break;
+
+      case 'state_update':
+        handleStateUpdate(msg.state);
+        break;
+    }
+  });
+
+  ws.addEventListener('close', () => {
+    isWsOpen = false;
+    updateConnectionBadge('disconnected', 'Terputus · mencoba hubungkan ulang...');
+    reconnectTimer = setTimeout(connectWebSocket, 1800);
+  });
+
+  ws.addEventListener('error', () => {
+    // Akan ditangani oleh close event
+  });
+}
+
+function handleStateUpdate(nextState) {
+  const key = `${nextState.week}_${nextState.phase}`;
+  if (key !== uiDraft.lastPhaseWeekKey) {
+    uiDraft.lastPhaseWeekKey = key;
+    uiDraft.bidAmount = nextState.me?.canBidZeroEmergency ? 0 : 1;
+    uiDraft.sellOrders = {};
+    closeActionModal();
+  }
+
+  // Jika kartu yang sedang dibuka di modal sudah tidak ada di bursa, tutup modal
+  if (
+    uiDraft.openCardId &&
+    !nextState.marketCards.some((c) => c.id === uiDraft.openCardId)
+  ) {
+    closeActionModal();
+  }
+
+  currentState = nextState;
+  renderAll();
+}
+
+function openRulesModal() {
+  els.rulesModalBackdrop.classList.remove('hidden');
+  renderRulesModal(
+    els.rulesModalContent,
+    metadata,
+    uiDraft.activeRulesTab,
+    (nextTab) => {
+      uiDraft.activeRulesTab = nextTab;
+      openRulesModal();
+    },
+    closeRulesModal
+  );
+}
+
+function closeRulesModal() {
+  els.rulesModalBackdrop.classList.add('hidden');
+}
+
+function openActionModal(card) {
+  uiDraft.openCardId = card.id;
+  uiDraft.cardModalState = {
+    quickbuyCardIds: [],
+  };
+  els.actionModalBackdrop.classList.remove('hidden');
+  renderOpenActionModal();
+}
+
+function renderOpenActionModal() {
+  if (!uiDraft.openCardId || !currentState) return;
+  const card = currentState.marketCards.find((c) => c.id === uiDraft.openCardId);
+  if (!card) {
+    closeActionModal();
+    return;
+  }
+  renderCardDecisionModal(
+    els.actionModalContent,
+    currentState,
+    metadata,
+    card,
+    uiDraft.cardModalState,
+    {
+      onClose: closeActionModal,
+      onUpdateModal: renderOpenActionModal,
+      onSubmit: (payload) => {
+        sendWs('play_action', payload);
+        closeActionModal();
+      },
+    }
+  );
+}
+
+function closeActionModal() {
+  uiDraft.openCardId = null;
+  uiDraft.cardModalState = {};
+  els.actionModalBackdrop.classList.add('hidden');
+}
+
+function renderAll() {
+  if (!currentState) {
+    els.viewEntry.classList.remove('hidden');
+    els.viewLobby.classList.add('hidden');
+    els.viewGame.classList.add('hidden');
+    return;
+  }
+
+  if (currentState.phase === 'lobby') {
+    els.viewEntry.classList.add('hidden');
+    els.viewLobby.classList.remove('hidden');
+    els.viewGame.classList.add('hidden');
+
+    renderLobbyView(els.viewLobby, currentState, networkInfo, {
+      onOpenRules: openRulesModal,
+      onLeaveRoom: () => {
+        sendWs('leave_room');
+        clearSession();
+        currentState = null;
+        renderAll();
+      },
+      onAddBot: () => sendWs('add_bot'),
+      onRemovePlayer: (targetPlayerId) =>
+        sendWs('remove_player', { targetPlayerId }),
+      onStartGame: () => sendWs('start_game'),
+    });
+    return;
+  }
+
+  els.viewEntry.classList.add('hidden');
+  els.viewLobby.classList.add('hidden');
+  els.viewGame.classList.remove('hidden');
+
+  renderTopBar(els.gameTopbar, currentState, uiDraft, {
+    onToggleHideCoins: () => {
+      uiDraft.hideCoins = !uiDraft.hideCoins;
+      renderAll();
+    },
+    onTakeDebt: () => {
+      const me = currentState.me;
+      if (!me) return;
+      const ok = window.confirm(
+        `Ambil kartu Utang #${me.debts + 1} dari ${me.maxDebts}?\n\n• Kamu langsung menerima +10 koin sekarang.\n• Di akhir permainan akan ditagih 13 koin (pokok 10 + bunga 30%).`
+      );
+      if (ok) sendWs('take_debt');
+    },
+    onOpenRules: openRulesModal,
+  });
+
+  renderPriceBoard(els.priceBoard, currentState);
+
+  renderPhaseStage(els.phaseStage, currentState, metadata, uiDraft, {
+    onRerender: renderAll,
+    onTakeDebt: () => sendWs('take_debt'),
+    onSubmitBid: (amount) => sendWs('submit_bid', { amount }),
+    onOpenCardModal: openActionModal,
+    onSubmitSell: (orders) => sendWs('submit_sell', { orders }),
+    onConfirmEconomy: (forceByHost) =>
+      sendWs('confirm_economy', { forceByHost }),
+    onRestartLobby: () => sendWs('restart_lobby'),
+  });
+
+  renderPlayersPanel(els.playersPanel, currentState);
+  renderLogPanel(els.logPanel, currentState);
+
+  if (uiDraft.openCardId) {
+    renderOpenActionModal();
+  }
+}
+
+async function bootstrap() {
+  // Baca ?room=XXXX dari URL agar teman yang klik link langsung terisi kode room-nya
+  const urlParams = new URLSearchParams(window.location.search);
+  const roomFromUrl = urlParams.get('room');
+  if (roomFromUrl && els.inputRoomCode) {
+    els.inputRoomCode.value = roomFromUrl.trim().toUpperCase();
+  }
+
+  // Ambil metadata kartu & info jaringan LAN
+  try {
+    const [metaRes, netRes] = await Promise.all([
+      fetch('/api/metadata'),
+      fetch('/api/network-info'),
+    ]);
+    if (metaRes.ok) metadata = await metaRes.json();
+    if (netRes.ok) networkInfo = await netRes.json();
+  } catch {
+    // Fallback tetap jalan meski fetch awal gagal
+  }
+
+  // Bind tombol Entry Screen
+  els.btnCreateRoom?.addEventListener('click', () => {
+    const playerName = els.inputPlayerName.value.trim();
+    if (!playerName) {
+      showToast('Masukkan nama pemain terlebih dahulu.', 'error');
+      els.inputPlayerName.focus();
+      return;
+    }
+    if (!isWsOpen) {
+      showToast('Server belum terhubung.', 'error');
+      return;
+    }
+    sendWs('create_room', { playerName });
+  });
+
+  els.btnJoinRoom?.addEventListener('click', () => {
+    const playerName = els.inputPlayerName.value.trim();
+    const roomCode = els.inputRoomCode.value.trim().toUpperCase();
+    if (!playerName) {
+      showToast('Masukkan nama pemain terlebih dahulu.', 'error');
+      els.inputPlayerName.focus();
+      return;
+    }
+    if (!roomCode) {
+      showToast('Masukkan kode room untuk bergabung.', 'error');
+      els.inputRoomCode.focus();
+      return;
+    }
+    sendWs('join_room', { roomCode, playerName });
+  });
+
+  els.inputRoomCode?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') els.btnJoinRoom?.click();
+  });
+
+  els.btnRulesEntry?.addEventListener('click', openRulesModal);
+
+  // Klik di luar modal menutup modal
+  els.actionModalBackdrop?.addEventListener('click', (e) => {
+    if (e.target === els.actionModalBackdrop) closeActionModal();
+  });
+  els.rulesModalBackdrop?.addEventListener('click', (e) => {
+    if (e.target === els.rulesModalBackdrop) closeRulesModal();
+  });
+
+  connectWebSocket();
+}
+
+bootstrap();

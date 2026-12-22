@@ -1,0 +1,257 @@
+export type SectorId = 'keuangan' | 'konsumer' | 'agrikultur' | 'tambang';
+export type AssetId = SectorId | 'reksadana';
+
+export type ActionType =
+  | 'info_bursa'
+  | 'rumor'
+  | 'quickbuy'
+  | 'trading_fee'
+  | 'akuisisi';
+
+export type EconomyColor = 'merah' | 'hijau' | 'biru' | 'ungu';
+
+export type EconomyCardType =
+  | 'anjlok'
+  | 'terjun'
+  | 'crash'
+  | 'naik'
+  | 'melaju'
+  | 'boom'
+  | 'dividen'
+  | 'sideways'
+  | 'merger'
+  | 'buyback'
+  | 'penerbitan_saham'
+  | 'extra_fee'
+  | 'tax_amnesty'
+  | 'stimulus_ekonomi'
+  | 'restrukturisasi_ekonomi'
+  | 'pajak_jalan'
+  | 'resesi'
+  | 'world_oil_regulation';
+
+export type GamePhase =
+  | 'lobby'
+  | 'bidding'
+  | 'action'
+  | 'sell'
+  | 'economy'
+  | 'game_over';
+
+export interface SectorConfig {
+  id: SectorId;
+  name: string;
+  shortName: string;
+  track: readonly number[];
+  startIndex: number;
+  color: string;
+  bgTint: string;
+}
+
+export interface MarketCard {
+  id: string;
+  sector: AssetId;
+  action: ActionType;
+}
+
+export interface EconomyCard {
+  id: string;
+  color: EconomyColor;
+  type: EconomyCardType;
+  title: string;
+  shortEffect: string;
+  description: string;
+}
+
+export interface PeekedEconomyItem {
+  slotIndex: number;
+  sector: SectorId;
+  card: EconomyCard;
+}
+
+export interface PlayerState {
+  id: string;
+  name: string;
+  reconnectToken: string;
+  avatarColor: string;
+  isBot: boolean;
+  connected: boolean;
+  coins: number;
+  debts: number;
+  shares: Record<AssetId, number>;
+  currentBid: number | null;
+  hasConfirmedSell: boolean;
+  isSkippedThisActionPhase: boolean;
+  peekedEconomy: PeekedEconomyItem[] | null;
+}
+
+export interface BiddingResultEntry {
+  playerId: string;
+  playerName: string;
+  bid: number;
+  previousRank: number;
+  newRank: number;
+}
+
+export interface EconomySlotResult {
+  slotIndex: number;
+  sector: SectorId;
+  originalCard: EconomyCard;
+  finalCard: EconomyCard;
+  swappedFromSector?: SectorId;
+  copiedFromSector?: SectorId;
+  priceBefore: number;
+  priceAfter: number;
+  triggeredCrash: boolean;
+  triggeredSplit: boolean;
+}
+
+export interface EconomyEventItem {
+  id: string;
+  category: 'priority' | 'price' | 'crash' | 'split' | 'cash' | 'shares' | 'info';
+  sector?: SectorId;
+  title: string;
+  detail: string;
+}
+
+export interface EconomySummary {
+  week: number;
+  slots: EconomySlotResult[];
+  events: EconomyEventItem[];
+  reksadanaBefore: number;
+  reksadanaAfter: number;
+  readyPlayerIds: string[];
+}
+
+export interface GameLogEntry {
+  id: string;
+  week: number;
+  phase: GamePhase;
+  timestamp: number;
+  text: string;
+  tone: 'neutral' | 'good' | 'bad' | 'warn' | 'special';
+}
+
+export interface FinalStanding {
+  rank: number;
+  playerId: string;
+  playerName: string;
+  avatarColor: string;
+  isBot: boolean;
+  cashCoins: number;
+  portfolioValue: number;
+  sharesBreakdown: Array<{
+    asset: AssetId;
+    count: number;
+    unitPrice: number;
+    subtotal: number;
+  }>;
+  debts: number;
+  debtPenalty: number;
+  finalScore: number;
+}
+
+export interface GameState {
+  roomCode: string;
+  hostId: string;
+  phase: GamePhase;
+  week: number;
+  maxWeeks: number;
+  sectorOrder: SectorId[];
+  sectorTrackIndices: Record<SectorId, number>;
+  players: PlayerState[];
+  turnOrder: string[];
+  previousTurnOrder: string[];
+  activeTurnPointer: number;
+  marketDeck: MarketCard[];
+  marketCards: MarketCard[];
+  discardedMarketCards: MarketCard[];
+  economyDeck: EconomyCard[];
+  discardedEconomyCards: EconomyCard[];
+  lastBiddingResults: BiddingResultEntry[];
+  lastEconomySummary: EconomySummary | null;
+  logs: GameLogEntry[];
+  finalStandings: FinalStanding[];
+}
+
+export interface ActionPlayPayload {
+  cardId: string;
+  mode: 'keep' | 'use_action';
+  // For Rumor
+  targetSector?: SectorId;
+  direction?: 1 | -1;
+  // For Quickbuy
+  quickbuyCardIds?: [string, string];
+  // For Trading Fee (use_action)
+  sellAsset?: AssetId;
+  sellQuantity?: number;
+  // For Akuisisi
+  targetPlayerId?: string;
+}
+
+export type SellOrderPayload = Partial<Record<AssetId, number>>;
+
+export interface PublicPlayerView {
+  id: string;
+  name: string;
+  avatarColor: string;
+  isBot: boolean;
+  connected: boolean;
+  isHost: boolean;
+  shares: Record<AssetId, number>;
+  debts: number;
+  coins: number | null;
+  hasSubmittedBid: boolean;
+  hasConfirmedSell: boolean;
+  isSkippedThisActionPhase: boolean;
+  turnRank: number;
+}
+
+export interface PublicSectorView {
+  id: SectorId;
+  name: string;
+  shortName: string;
+  slotIndex: number;
+  track: readonly number[];
+  trackIndex: number;
+  startIndex: number;
+  price: number;
+  color: string;
+  bgTint: string;
+}
+
+export interface PublicGameState {
+  roomCode: string;
+  hostId: string;
+  phase: GamePhase;
+  week: number;
+  maxWeeks: number;
+  sectorOrder: SectorId[];
+  sectors: Record<SectorId, PublicSectorView>;
+  reksadanaPrice: number;
+  reksadanaLinked: [SectorId, SectorId];
+  turnOrder: string[];
+  activePlayerId: string | null;
+  marketCards: MarketCard[];
+  marketDeckCount: number;
+  economyDeckCount: number;
+  lastBiddingResults: BiddingResultEntry[];
+  lastEconomySummary: EconomySummary | null;
+  players: PublicPlayerView[];
+  me: {
+    id: string;
+    name: string;
+    isHost: boolean;
+    coins: number;
+    debts: number;
+    maxDebts: number;
+    myBid: number | null;
+    canBidZeroEmergency: boolean;
+    hasSubmittedBid: boolean;
+    hasConfirmedSell: boolean;
+    isSkippedThisActionPhase: boolean;
+    peekedEconomy: PeekedEconomyItem[] | null;
+  } | null;
+  logs: GameLogEntry[];
+  finalStandings: FinalStanding[];
+}

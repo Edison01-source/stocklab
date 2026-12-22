@@ -1,0 +1,1471 @@
+import crypto from 'node:crypto';
+import {
+  ASSET_IDS,
+  DEBT_PRINCIPAL,
+  DEBT_REPAYMENT,
+  INITIAL_COINS,
+  MAX_DEBTS_PER_PLAYER,
+  MAX_PLAYERS,
+  MAX_WEEKS,
+  MIN_PLAYERS,
+  PLAYER_AVATAR_COLORS,
+  SECTOR_CONFIGS,
+  SECTOR_IDS,
+  createEconomyDeck,
+  createMarketDeck,
+} from '../shared/constants.ts';
+import type {
+  ActionPlayPayload,
+  AssetId,
+  BiddingResultEntry,
+  EconomyCard,
+  EconomyEventItem,
+  EconomySlotResult,
+  FinalStanding,
+  GameLogEntry,
+  GameState,
+  MarketCard,
+  PlayerState,
+  PublicGameState,
+  PublicPlayerView,
+  PublicSectorView,
+  SectorId,
+  SellOrderPayload,
+} from '../shared/types.ts';
+
+export type RngFn = () => number;
+
+export function shuffle<T>(items: readonly T[], rng: RngFn = Math.random): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+export function createEmptyShares(): Record<AssetId, number> {
+  return {
+    keuangan: 0,
+    konsumer: 0,
+    agrikultur: 0,
+    tambang: 0,
+    reksadana: 0,
+  };
+}
+
+export function getSectorPrice(state: GameState, sector: SectorId): number {
+  const cfg = SECTOR_CONFIGS[sector];
+  const idx = state.sectorTrackIndices[sector];
+  return cfg.track[idx];
+}
+
+export function getReksadanaLinkedSectors(state: GameState): [SectorId, SectorId] {
+  return [state.sectorOrder[1], state.sectorOrder[2]];
+}
+
+export function getReksadanaPrice(state: GameState): number {
+  const [left, right] = getReksadanaLinkedSectors(state);
+  return Math.floor((getSectorPrice(state, left) + getSectorPrice(state, right)) / 2);
+}
+
+export function getAssetPrice(state: GameState, asset: AssetId): number {
+  if (asset === 'reksadana') {
+    return getReksadanaPrice(state);
+  }
+  return getSectorPrice(state, asset);
+}
+
+export function getAssetDisplayName(asset: AssetId): string {
+  if (asset === 'reksadana') return 'Reksadana';
+  return SECTOR_CONFIGS[asset].name;
+}
+
+export function getActivePlayerId(state: GameState): string | null {
+  if (state.phase !== 'action') return null;
+  return state.turnOrder[state.activeTurnPointer] ?? null;
+}
+
+export function pushLog(
+  state: GameState,
+  text: string,
+  tone: GameLogEntry['tone'] = 'neutral'
+): void {
+  state.logs.unshift({
+    id: `log_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    week: state.week,
+    phase: state.phase,
+    timestamp: Date.now(),
+    text,
+    tone,
+  });
+  if (state.logs.length > 80) {
+    state.logs.length = 80;
+  }
+}
+
+export function createPlayer(
+  name: string,
+  index: number,
+  isBot = false
+): PlayerState {
+  return {
+    id: `p_${crypto.randomBytes(5).toString('hex')}`,
+    name: name.trim().slice(0, 20),
+    reconnectToken: crypto.randomBytes(12).toString('hex'),
+    avatarColor: PLAYER_AVATAR_COLORS[index % PLAYER_AVATAR_COLORS.length],
+    isBot,
+    connected: true,
+    coins: INITIAL_COINS,
+    debts: 0,
+    shares: createEmptyShares(),
+    currentBid: null,
+    hasConfirmedSell: false,
+    isSkippedThisActionPhase: false,
+    peekedEconomy: null,
+  };
+}
+
+export function createInitialGameState(
+  roomCode: string,
+  hostName: string
+): { state: GameState; host: PlayerState } {
+  const host = createPlayer(hostName, 0, false);
+  const state: GameState = {
+    roomCode,
+    hostId: host.id,
+    phase: 'lobby',
+    week: 0,
+    maxWeeks: MAX_WEEKS,
+    sectorOrder: [...SECTOR_IDS],
+    sectorTrackIndices: {
+      keuangan: SECTOR_CONFIGS.keuangan.startIndex,
+      konsumer: SECTOR_CONFIGS.konsumer.startIndex,
+      agrikultur: SECTOR_CONFIGS.agrikultur.startIndex,
+      tambang: SECTOR_CONFIGS.tambang.startIndex,
+    },
+    players: [host],
+    turnOrder: [host.id],
+    previousTurnOrder: [host.id],
+    activeTurnPointer: 0,
+    marketDeck: [],
+    marketCards: [],
+    discardedMarketCards: [],
+    economyDeck: [],
+    discardedEconomyCards: [],
+    lastBiddingResults: [],
+    lastEconomySummary: null,
+    logs: [],
+    finalStandings: [],
+  };
+
+  pushLog(state, `${host.name} membuat room ${roomCode}.`, 'neutral');
+  return { state, host };
+}
+
+export function addPlayerToLobby(
+  state: GameState,
+  name: string,
+  isBot = false
+): PlayerState {
+  if (state.phase !== 'lobby') {
+    throw new Error('Permainan sudah dimulai. Tidak bisa bergabung lagi.');
+  }
+  if (state.players.length >= MAX_PLAYERS) {
+    throw new Error(`Room sudah penuh (maksimal ${MAX_PLAYERS} pemain).`);
+  }
+  const cleanName = name.trim().slice(0, 20);
+  if (!cleanName) {
+    throw new Error('Nama pemain tidak boleh kosong.');
+  }
+  const duplicate = state.players.some(
+    (p) => p.name.toLowerCase() === cleanName.toLowerCase()
+  );
+  if (duplicate) {
+    throw new Error(`Nama "${cleanName}" sudah dipakai di room ini.`);
+  }
+
+  const player = createPlayer(cleanName, state.players.length, isBot);
+  state.players.push(player);
+  state.turnOrder.push(player.id);
+  pushLog(
+    state,
+    `${player.name}${isBot ? ' (Bot)' : ''} bergabung ke room.`,
+    'neutral'
+  );
+  return player;
+}
+
+export function removePlayerFromLobby(
+  state: GameState,
+  targetPlayerId: string
+): void {
+  if (state.phase !== 'lobby') {
+    throw new Error('Hanya bisa mengeluarkan pemain saat di lobby.');
+  }
+  const idx = state.players.findIndex((p) => p.id === targetPlayerId);
+  if (idx === -1) return;
+  const [removed] = state.players.splice(idx, 1);
+  state.turnOrder = state.turnOrder.filter((id) => id !== targetPlayerId);
+  if (state.hostId === targetPlayerId && state.players.length > 0) {
+    const nextHuman = state.players.find((p) => !p.isBot) ?? state.players[0];
+    state.hostId = nextHuman.id;
+  }
+  pushLog(state, `${removed.name} keluar dari room.`, 'neutral');
+}
+
+export function startGame(state: GameState, rng: RngFn = Math.random): void {
+  if (state.phase !== 'lobby') {
+    throw new Error('Permainan sudah berjalan.');
+  }
+  if (state.players.length < MIN_PLAYERS || state.players.length > MAX_PLAYERS) {
+    throw new Error(
+      `Stocklab membutuhkan ${MIN_PLAYERS} sampai ${MAX_PLAYERS} pemain.`
+    );
+  }
+
+  // Shuffle 4 sektor — Reksadana otomatis berada di tengah (antara slot 1 & 2)
+  state.sectorOrder = shuffle(SECTOR_IDS, rng);
+  state.sectorTrackIndices = {
+    keuangan: SECTOR_CONFIGS.keuangan.startIndex,
+    konsumer: SECTOR_CONFIGS.konsumer.startIndex,
+    agrikultur: SECTOR_CONFIGS.agrikultur.startIndex,
+    tambang: SECTOR_CONFIGS.tambang.startIndex,
+  };
+
+  state.marketDeck = shuffle(createMarketDeck(), rng);
+  state.marketCards = [];
+  state.discardedMarketCards = [];
+  state.economyDeck = shuffle(createEconomyDeck(), rng);
+  state.discardedEconomyCards = [];
+  state.lastBiddingResults = [];
+  state.lastEconomySummary = null;
+  state.finalStandings = [];
+  state.logs = [];
+
+  for (const p of state.players) {
+    p.coins = INITIAL_COINS;
+    p.debts = 0;
+    p.shares = createEmptyShares();
+    p.currentBid = null;
+    p.hasConfirmedSell = false;
+    p.isSkippedThisActionPhase = false;
+    p.peekedEconomy = null;
+  }
+
+  // Urutan awal diacak (menjadi tie-breaker untuk Bidding Minggu 1)
+  const shuffledOrder = shuffle(
+    state.players.map((p) => p.id),
+    rng
+  );
+  state.turnOrder = shuffledOrder;
+  state.previousTurnOrder = [...shuffledOrder];
+  state.activeTurnPointer = 0;
+  state.week = 1;
+  state.phase = 'bidding';
+
+  const [leftRek, rightRek] = getReksadanaLinkedSectors(state);
+  pushLog(
+    state,
+    `Permainan dimulai! Susunan papan: ${SECTOR_CONFIGS[state.sectorOrder[0]].name} · ${SECTOR_CONFIGS[leftRek].name} · [Reksadana] · ${SECTOR_CONFIGS[rightRek].name} · ${SECTOR_CONFIGS[state.sectorOrder[3]].name}.`,
+    'special'
+  );
+  pushLog(
+    state,
+    `Minggu 1 — Fase Bidding dimulai! Semua pemain memasukkan tawaran rahasia (minimal 1 koin).`,
+    'neutral'
+  );
+}
+
+export function restartToLobby(state: GameState): void {
+  state.phase = 'lobby';
+  state.week = 0;
+  state.marketDeck = [];
+  state.marketCards = [];
+  state.discardedMarketCards = [];
+  state.economyDeck = [];
+  state.discardedEconomyCards = [];
+  state.lastBiddingResults = [];
+  state.lastEconomySummary = null;
+  state.finalStandings = [];
+  for (const p of state.players) {
+    p.coins = INITIAL_COINS;
+    p.debts = 0;
+    p.shares = createEmptyShares();
+    p.currentBid = null;
+    p.hasConfirmedSell = false;
+    p.isSkippedThisActionPhase = false;
+    p.peekedEconomy = null;
+  }
+  pushLog(state, 'Kembali ke Lobby untuk permainan baru.', 'special');
+}
+
+export function getPlayerOrThrow(state: GameState, playerId: string): PlayerState {
+  const player = state.players.find((p) => p.id === playerId);
+  if (!player) {
+    throw new Error('Pemain tidak ditemukan.');
+  }
+  return player;
+}
+
+export function takeDebt(state: GameState, playerId: string): void {
+  if (
+    state.phase !== 'bidding' &&
+    state.phase !== 'action' &&
+    state.phase !== 'sell'
+  ) {
+    throw new Error('Utang hanya dapat diambil selama permainan berlangsung.');
+  }
+  const player = getPlayerOrThrow(state, playerId);
+  if (player.debts >= MAX_DEBTS_PER_PLAYER) {
+    throw new Error(
+      `Jatah utang habis (maksimal ${MAX_DEBTS_PER_PLAYER} kali per permainan).`
+    );
+  }
+  player.debts += 1;
+  player.coins += DEBT_PRINCIPAL;
+  pushLog(
+    state,
+    `${player.name} mengambil Utang #${player.debts} (+${DEBT_PRINCIPAL} koin; tagihan akhir ${DEBT_REPAYMENT} koin).`,
+    'warn'
+  );
+}
+
+export function submitBid(
+  state: GameState,
+  playerId: string,
+  amount: number
+): boolean {
+  if (state.phase !== 'bidding') {
+    throw new Error('Saat ini bukan Fase Bidding.');
+  }
+  const player = getPlayerOrThrow(state, playerId);
+  if (player.currentBid !== null) {
+    throw new Error('Kamu sudah mengirim tawaran minggu ini.');
+  }
+  if (!Number.isInteger(amount) || amount < 0) {
+    throw new Error('Tawaran harus bilangan bulat positif kelipatan 1.');
+  }
+
+  const canBidZeroEmergency =
+    player.coins < 1 && player.debts >= MAX_DEBTS_PER_PLAYER;
+
+  if (amount < 1 && !canBidZeroEmergency) {
+    throw new Error(
+      'Minimal bidding adalah 1 koin (tidak boleh 0). Jika koin habis, ambil Utang dulu.'
+    );
+  }
+  if (amount > player.coins) {
+    throw new Error('Koin tidak mencukupi untuk tawaran tersebut.');
+  }
+
+  player.currentBid = amount;
+
+  // Cek apakah semua pemain sudah mengirim bid
+  const allSubmitted = state.players.every((p) => p.currentBid !== null);
+  if (!allSubmitted) {
+    return false;
+  }
+
+  resolveBiddingPhase(state);
+  return true;
+}
+
+function resolveBiddingPhase(state: GameState): void {
+  const prevOrder = [...state.turnOrder];
+  state.previousTurnOrder = prevOrder;
+
+  const entries = state.players.map((p) => ({
+    player: p,
+    bid: p.currentBid ?? 0,
+    prevIdx: prevOrder.indexOf(p.id),
+  }));
+
+  // Bayar semua uang bidding ke bank
+  for (const e of entries) {
+    e.player.coins -= e.bid;
+    e.player.currentBid = null;
+  }
+
+  // Urutkan bid tertinggi dulu; jika seri, urutan sebelumnya lebih kecil jalan duluan
+  entries.sort((a, b) => {
+    if (b.bid !== a.bid) return b.bid - a.bid;
+    return a.prevIdx - b.prevIdx;
+  });
+
+  state.turnOrder = entries.map((e) => e.player.id);
+  state.lastBiddingResults = entries.map((e, idx) => ({
+    playerId: e.player.id,
+    playerName: e.player.name,
+    bid: e.bid,
+    previousRank: e.prevIdx + 1,
+    newRank: idx + 1,
+  }));
+
+  const summaryText = state.lastBiddingResults
+    .map((r) => `#${r.newRank} ${r.playerName} (${r.bid} koin)`)
+    .join(' · ');
+  pushLog(state, `Hasil Bidding Minggu ${state.week}: ${summaryText}`, 'special');
+
+  // Buka bursa: jumlah pemain x 2 kartu
+  const dealCount = Math.min(state.players.length * 2, state.marketDeck.length);
+  state.marketCards = state.marketDeck.splice(0, dealCount);
+  for (const p of state.players) {
+    p.isSkippedThisActionPhase = false;
+    p.hasConfirmedSell = false;
+  }
+  state.activeTurnPointer = 0;
+  state.phase = 'action';
+
+  pushLog(
+    state,
+    `Fase Bursa dibuka (${state.marketCards.length} kartu di meja). Giliran pertama: ${getPlayerOrThrow(state, state.turnOrder[0]).name}.`,
+    'neutral'
+  );
+}
+
+export function calculateQuickbuyFee(
+  player: PlayerState,
+  pickedCards: MarketCard[]
+): number {
+  const tempShares = { ...player.shares };
+  let totalFee = 0;
+  for (const c of pickedCards) {
+    tempShares[c.sector] += 1;
+    if (c.action === 'trading_fee') {
+      totalFee += tempShares[c.sector];
+    }
+  }
+  return totalFee;
+}
+
+export function getValidAkuisisiTargets(
+  state: GameState,
+  actorId: string
+): Array<{ targetPlayerId: string; targetName: string; sector: SectorId; compensation: number }> {
+  const actor = getPlayerOrThrow(state, actorId);
+  const results: Array<{
+    targetPlayerId: string;
+    targetName: string;
+    sector: SectorId;
+    compensation: number;
+  }> = [];
+
+  for (const target of state.players) {
+    if (target.id === actorId) continue;
+    for (const sector of SECTOR_IDS) {
+      const targetCount = target.shares[sector];
+      const actorCount = actor.shares[sector];
+      if (targetCount >= 1 && actorCount >= targetCount) {
+        results.push({
+          targetPlayerId: target.id,
+          targetName: target.name,
+          sector,
+          compensation: Math.floor(getSectorPrice(state, sector) / 2),
+        });
+      }
+    }
+  }
+  return results;
+}
+
+export function playActionTurn(
+  state: GameState,
+  playerId: string,
+  payload: ActionPlayPayload
+): void {
+  if (state.phase !== 'action') {
+    throw new Error('Saat ini bukan Fase Bursa / Aksi.');
+  }
+  const activeId = getActivePlayerId(state);
+  if (activeId !== playerId) {
+    throw new Error('Bukan giliranmu saat ini.');
+  }
+
+  const player = getPlayerOrThrow(state, playerId);
+  const cardIndex = state.marketCards.findIndex((c) => c.id === payload.cardId);
+  if (cardIndex === -1) {
+    throw new Error('Kartu tidak tersedia di bursa.');
+  }
+  const card = state.marketCards[cardIndex];
+
+  if (payload.mode === 'keep') {
+    let fee = 0;
+    if (card.action === 'trading_fee') {
+      fee = player.shares[card.sector] + 1;
+      if (player.coins < fee) {
+        if (player.debts < MAX_DEBTS_PER_PLAYER) {
+          throw new Error(
+            `Koin tidak cukup untuk membayar Trading Fee (${fee} koin). Ambil Utang dulu atau gunakan sebagai Kartu Aksi.`
+          );
+        }
+        // Proteksi anti-softlock bila jatah utang sudah 5/5
+        fee = player.coins;
+      }
+    }
+
+    state.marketCards.splice(cardIndex, 1);
+    player.shares[card.sector] += 1;
+    if (fee > 0) {
+      player.coins -= fee;
+      pushLog(
+        state,
+        `${player.name} menyimpan 1 saham ${getAssetDisplayName(card.sector)} (Trading Fee: bayar ${fee} koin).`,
+        'warn'
+      );
+    } else {
+      pushLog(
+        state,
+        `${player.name} mengambil & menyimpan 1 saham ${getAssetDisplayName(card.sector)}.`,
+        'neutral'
+      );
+    }
+  } else if (payload.mode === 'use_action') {
+    executeActionCard(state, player, card, cardIndex, payload);
+  } else {
+    throw new Error('Mode aksi tidak dikenal.');
+  }
+
+  advanceActionTurn(state);
+}
+
+function executeActionCard(
+  state: GameState,
+  player: PlayerState,
+  card: MarketCard,
+  cardIndex: number,
+  payload: ActionPlayPayload
+): void {
+  switch (card.action) {
+    case 'info_bursa': {
+      state.marketCards.splice(cardIndex, 1);
+      state.discardedMarketCards.push(card);
+      player.coins += 2;
+
+      const topTwo = state.economyDeck.slice(0, 2);
+      player.peekedEconomy = topTwo.map((ecoCard, idx) => ({
+        slotIndex: idx,
+        sector: state.sectorOrder[idx],
+        card: ecoCard,
+      }));
+
+      pushLog(
+        state,
+        `${player.name} menggunakan Info Bursa (+2 koin & mengintip 2 kartu ekonomi teratas secara rahasia).`,
+        'good'
+      );
+      break;
+    }
+
+    case 'rumor': {
+      const targetSector = payload.targetSector;
+      const direction = payload.direction;
+      if (!targetSector || !SECTOR_IDS.includes(targetSector)) {
+        throw new Error('Pilih sektor saham (bukan Reksadana) untuk kartu Rumor.');
+      }
+      if (direction !== 1 && direction !== -1) {
+        throw new Error('Pilih arah Rumor: naik (+1) atau turun (-1).');
+      }
+      const cfg = SECTOR_CONFIGS[targetSector];
+      const currentIdx = state.sectorTrackIndices[targetSector];
+      const nextIdx = currentIdx + direction;
+      if (nextIdx < 0 || nextIdx >= cfg.track.length) {
+        throw new Error(
+          `Rumor tidak dapat memicu ${nextIdx < 0 ? 'Stock Crash' : 'Stock Split'} pada ${cfg.name}.`
+        );
+      }
+
+      const oldPrice = cfg.track[currentIdx];
+      const newPrice = cfg.track[nextIdx];
+      state.marketCards.splice(cardIndex, 1);
+      state.discardedMarketCards.push(card);
+      state.sectorTrackIndices[targetSector] = nextIdx;
+
+      pushLog(
+        state,
+        `${player.name} menggunakan Rumor: ${cfg.name} ${direction > 0 ? 'naik' : 'turun'} 1 poin (${oldPrice} → ${newPrice}).`,
+        direction > 0 ? 'good' : 'bad'
+      );
+      break;
+    }
+
+    case 'quickbuy': {
+      const pickIds = payload.quickbuyCardIds;
+      if (!pickIds || pickIds.length !== 2) {
+        throw new Error('Quickbuy membutuhkan pilihan tepat 2 kartu lain di bursa.');
+      }
+      const [id1, id2] = pickIds;
+      if (id1 === id2 || id1 === card.id || id2 === card.id) {
+        throw new Error('Pilih 2 kartu lain yang berbeda dari kartu Quickbuy.');
+      }
+      const c1 = state.marketCards.find((c) => c.id === id1);
+      const c2 = state.marketCards.find((c) => c.id === id2);
+      if (!c1 || !c2) {
+        throw new Error('Salah satu kartu pilihan Quickbuy tidak ditemukan di bursa.');
+      }
+
+      let totalFee = calculateQuickbuyFee(player, [c1, c2]);
+      if (player.coins < totalFee) {
+        if (player.debts < MAX_DEBTS_PER_PLAYER) {
+          throw new Error(
+            `Koin tidak cukup untuk biaya Trading Fee pada kartu pilihan Quickbuy (${totalFee} koin). Ambil Utang dulu.`
+          );
+        }
+        totalFee = player.coins;
+      }
+
+      // Hapus Quickbuy + 2 kartu yang diambil
+      state.marketCards = state.marketCards.filter(
+        (c) => c.id !== card.id && c.id !== id1 && c.id !== id2
+      );
+      state.discardedMarketCards.push(card);
+
+      player.shares[c1.sector] += 1;
+      player.shares[c2.sector] += 1;
+      if (totalFee > 0) {
+        player.coins -= totalFee;
+      }
+      player.isSkippedThisActionPhase = true;
+
+      pushLog(
+        state,
+        `${player.name} menggunakan Quickbuy: langsung mengambil ${getAssetDisplayName(c1.sector)} & ${getAssetDisplayName(c2.sector)}${totalFee > 0 ? ` (bayar Trading Fee ${totalFee} koin)` : ''}, lalu skip sisa Fase Bursa.`,
+        'special'
+      );
+      break;
+    }
+
+    case 'trading_fee': {
+      const sellAsset = payload.sellAsset;
+      if (!sellAsset || !ASSET_IDS.includes(sellAsset)) {
+        throw new Error('Pilih 1 sektor saham untuk dijual dengan kartu Trading Fee.');
+      }
+      const owned = player.shares[sellAsset];
+      if (owned < 1) {
+        throw new Error(`Kamu tidak memiliki saham ${getAssetDisplayName(sellAsset)}.`);
+      }
+      const qty = payload.sellQuantity ?? owned;
+      if (!Number.isInteger(qty) || qty < 1 || qty > owned) {
+        throw new Error(`Jumlah jual harus antara 1 sampai ${owned} lembar.`);
+      }
+
+      const unitPrice = getAssetPrice(state, sellAsset);
+      const proceeds = qty * unitPrice;
+
+      state.marketCards.splice(cardIndex, 1);
+      state.discardedMarketCards.push(card);
+      player.shares[sellAsset] -= qty;
+      player.coins += proceeds;
+
+      pushLog(
+        state,
+        `${player.name} menggunakan Trading Fee: menjual ${qty} ${getAssetDisplayName(sellAsset)} di harga ${unitPrice} (+${proceeds} koin) sebelum Fase Jual.`,
+        'good'
+      );
+      break;
+    }
+
+    case 'akuisisi': {
+      const targetSector = payload.targetSector;
+      const targetPlayerId = payload.targetPlayerId;
+      if (!targetSector || !SECTOR_IDS.includes(targetSector)) {
+        throw new Error('Akuisisi tidak berlaku untuk Reksadana. Pilih 1 dari 4 sektor saham.');
+      }
+      if (!targetPlayerId || targetPlayerId === player.id) {
+        throw new Error('Pilih pemain lawan yang valid untuk Akuisisi.');
+      }
+      const target = getPlayerOrThrow(state, targetPlayerId);
+      if (target.shares[targetSector] < 1) {
+        throw new Error(
+          `${target.name} tidak memiliki saham ${SECTOR_CONFIGS[targetSector].name}.`
+        );
+      }
+      if (player.shares[targetSector] < target.shares[targetSector]) {
+        throw new Error(
+          `Syarat Akuisisi tidak terpenuhi: kamu (${player.shares[targetSector]}) harus memiliki saham ${SECTOR_CONFIGS[targetSector].name} minimal sama banyak dengan ${target.name} (${target.shares[targetSector]}).`
+        );
+      }
+
+      const price = getSectorPrice(state, targetSector);
+      const compensation = Math.floor(price / 2);
+
+      state.marketCards.splice(cardIndex, 1);
+      state.discardedMarketCards.push(card);
+      target.shares[targetSector] -= 1;
+      player.shares[targetSector] += 1;
+      target.coins += compensation;
+
+      pushLog(
+        state,
+        `${player.name} mengakuisisi 1 saham ${SECTOR_CONFIGS[targetSector].name} milik ${target.name}! Bank membayar kompensasi ${compensation} koin ke ${target.name}.`,
+        'special'
+      );
+      break;
+    }
+  }
+}
+
+function advanceActionTurn(state: GameState): void {
+  if (state.marketCards.length === 0) {
+    enterSellPhase(state);
+    return;
+  }
+
+  const total = state.turnOrder.length;
+  for (let offset = 1; offset <= total; offset++) {
+    const nextIdx = (state.activeTurnPointer + offset) % total;
+    const candidate = getPlayerOrThrow(state, state.turnOrder[nextIdx]);
+    if (!candidate.isSkippedThisActionPhase) {
+      state.activeTurnPointer = nextIdx;
+      return;
+    }
+  }
+
+  // Semua pemain sudah skip (mis. semua pakai Quickbuy)
+  if (state.marketCards.length > 0) {
+    state.discardedMarketCards.push(...state.marketCards);
+    state.marketCards = [];
+  }
+  enterSellPhase(state);
+}
+
+function enterSellPhase(state: GameState): void {
+  state.phase = 'sell';
+  for (const p of state.players) {
+    p.hasConfirmedSell = false;
+  }
+  pushLog(
+    state,
+    `Fase Bursa Minggu ${state.week} selesai. Memasuki Fase Jual (sebelum kartu Ekonomi dibuka).`,
+    'neutral'
+  );
+}
+
+export function submitSellOrder(
+  state: GameState,
+  playerId: string,
+  orders: SellOrderPayload
+): boolean {
+  if (state.phase !== 'sell') {
+    throw new Error('Saat ini bukan Fase Jual.');
+  }
+  const player = getPlayerOrThrow(state, playerId);
+  if (player.hasConfirmedSell) {
+    throw new Error('Kamu sudah menyelesaikan Fase Jual minggu ini.');
+  }
+
+  // Validasi semua order dulu sebelum mutasi
+  const normalized: Array<{ asset: AssetId; qty: number; price: number }> = [];
+  for (const asset of ASSET_IDS) {
+    const rawQty = orders[asset] ?? 0;
+    if (!Number.isInteger(rawQty) || rawQty < 0) {
+      throw new Error(`Jumlah jual ${getAssetDisplayName(asset)} tidak valid.`);
+    }
+    if (rawQty > player.shares[asset]) {
+      throw new Error(
+        `Jumlah jual ${getAssetDisplayName(asset)} (${rawQty}) melebihi kepemilikan (${player.shares[asset]}).`
+      );
+    }
+    if (rawQty > 0) {
+      normalized.push({
+        asset,
+        qty: rawQty,
+        price: getAssetPrice(state, asset),
+      });
+    }
+  }
+
+  let totalProceeds = 0;
+  const parts: string[] = [];
+  for (const item of normalized) {
+    player.shares[item.asset] -= item.qty;
+    const sub = item.qty * item.price;
+    player.coins += sub;
+    totalProceeds += sub;
+    parts.push(`${item.qty} ${getAssetDisplayName(item.asset)}`);
+  }
+
+  player.hasConfirmedSell = true;
+
+  if (parts.length > 0) {
+    pushLog(
+      state,
+      `${player.name} menjual ${parts.join(', ')} (+${totalProceeds} koin).`,
+      'good'
+    );
+  } else {
+    pushLog(state, `${player.name} menahan seluruh saham di Fase Jual.`, 'neutral');
+  }
+
+  const allConfirmed = state.players.every((p) => p.hasConfirmedSell);
+  if (!allConfirmed) {
+    return false;
+  }
+
+  resolveEconomyPhase(state);
+  return true;
+}
+
+function chargeMandatoryFee(
+  state: GameState,
+  player: PlayerState,
+  amount: number,
+  reason: string,
+  events: EconomyEventItem[]
+): number {
+  if (amount <= 0) return 0;
+  let autoDebts = 0;
+  while (player.coins < amount && player.debts < MAX_DEBTS_PER_PLAYER) {
+    player.debts += 1;
+    player.coins += DEBT_PRINCIPAL;
+    autoDebts += 1;
+  }
+  if (autoDebts > 0) {
+    events.push({
+      id: `ev_${events.length + 1}`,
+      category: 'cash',
+      title: `Utang Otomatis (${player.name})`,
+      detail: `${player.name} otomatis mengambil ${autoDebts} Utang (+${autoDebts * DEBT_PRINCIPAL} koin) untuk membayar ${reason}.`,
+    });
+  }
+  const paid = Math.min(player.coins, amount);
+  player.coins -= paid;
+  return paid;
+}
+
+function applyPriceDelta(
+  state: GameState,
+  sector: SectorId,
+  delta: number,
+  sourceTitle: string,
+  events: EconomyEventItem[],
+  slotFlags: Record<SectorId, { crash: boolean; split: boolean }>
+): void {
+  if (delta === 0) return;
+  const cfg = SECTOR_CONFIGS[sector];
+  const oldIdx = state.sectorTrackIndices[sector];
+  const oldPrice = cfg.track[oldIdx];
+  const nextIdx = oldIdx + delta;
+
+  if (nextIdx < 0) {
+    // STOCK CRASH
+    let wipedTotal = 0;
+    for (const p of state.players) {
+      wipedTotal += p.shares[sector];
+      p.shares[sector] = 0;
+    }
+    state.sectorTrackIndices[sector] = cfg.startIndex;
+    slotFlags[sector].crash = true;
+    const msg = `${cfg.name} jatuh melewati batas bawah (${oldPrice} ${delta} langkah) → STOCK CRASH! ${wipedTotal} lembar saham ditarik bandar, harga kembali ke 5.`;
+    events.push({
+      id: `ev_${events.length + 1}`,
+      category: 'crash',
+      sector,
+      title: `STOCK CRASH — ${cfg.name}`,
+      detail: msg,
+    });
+    pushLog(state, msg, 'bad');
+  } else if (nextIdx >= cfg.track.length) {
+    // STOCK SPLIT
+    let addedTotal = 0;
+    for (const p of state.players) {
+      addedTotal += p.shares[sector];
+      p.shares[sector] *= 2;
+    }
+    state.sectorTrackIndices[sector] = cfg.startIndex;
+    slotFlags[sector].split = true;
+    const msg = `${cfg.name} melewati batas atas (${oldPrice} +${delta} langkah) → STOCK SPLIT! Seluruh saham dikali 2 (+${addedTotal} lembar), harga kembali ke 5.`;
+    events.push({
+      id: `ev_${events.length + 1}`,
+      category: 'split',
+      sector,
+      title: `STOCK SPLIT — ${cfg.name}`,
+      detail: msg,
+    });
+    pushLog(state, msg, 'special');
+  } else {
+    state.sectorTrackIndices[sector] = nextIdx;
+    const newPrice = cfg.track[nextIdx];
+    events.push({
+      id: `ev_${events.length + 1}`,
+      category: 'price',
+      sector,
+      title: `${cfg.name} (${sourceTitle})`,
+      detail: `${cfg.name} ${delta > 0 ? 'naik' : 'turun'} ${Math.abs(delta)} langkah: ${oldPrice} → ${newPrice}.`,
+    });
+  }
+}
+
+function resolveEconomyPhase(state: GameState): void {
+  const drawn = state.economyDeck.splice(0, 4);
+  if (drawn.length < 4) {
+    throw new Error('Deck kartu ekonomi habis secara tidak terduga.');
+  }
+  state.discardedEconomyCards.push(...drawn);
+
+  // Hapus intipan Info Bursa karena kartu ekonomi sekarang sudah dibuka
+  for (const p of state.players) {
+    p.peekedEconomy = null;
+  }
+
+  const priceBeforeBySector: Record<SectorId, number> = {
+    keuangan: getSectorPrice(state, 'keuangan'),
+    konsumer: getSectorPrice(state, 'konsumer'),
+    agrikultur: getSectorPrice(state, 'agrikultur'),
+    tambang: getSectorPrice(state, 'tambang'),
+  };
+  const reksadanaBefore = getReksadanaPrice(state);
+
+  const originalCards: EconomyCard[] = [...drawn];
+  const activeCards: EconomyCard[] = [...drawn];
+  const swappedFrom: Array<SectorId | undefined> = [undefined, undefined, undefined, undefined];
+  const copiedFrom: Array<SectorId | undefined> = [undefined, undefined, undefined, undefined];
+
+  const slotFlags: Record<SectorId, { crash: boolean; split: boolean }> = {
+    keuangan: { crash: false, split: false },
+    konsumer: { crash: false, split: false },
+    agrikultur: { crash: false, split: false },
+    tambang: { crash: false, split: false },
+  };
+  const events: EconomyEventItem[] = [];
+
+  // LANGKAH 1: Restrukturisasi Ekonomi membatalkan seluruh efek kartu ekonomi minggu ini
+  const restrukIdx = activeCards.findIndex(
+    (c) => c.type === 'restrukturisasi_ekonomi'
+  );
+  if (restrukIdx !== -1) {
+    for (const s of SECTOR_IDS) {
+      state.sectorTrackIndices[s] = SECTOR_CONFIGS[s].startIndex;
+    }
+    const msg = `Restrukturisasi Ekonomi (${SECTOR_CONFIGS[state.sectorOrder[restrukIdx]].name}) membatalkan seluruh efek kartu ekonomi minggu ini! Semua sektor kembali ke harga awal (5).`;
+    events.push({
+      id: `ev_${events.length + 1}`,
+      category: 'priority',
+      sector: state.sectorOrder[restrukIdx],
+      title: 'Restrukturisasi Ekonomi',
+      detail: msg,
+    });
+    pushLog(state, msg, 'special');
+  } else {
+    // LANGKAH 2: World Oil Regulation tukar dengan sektor Tambang
+    const oilIdx = activeCards.findIndex(
+      (c) => c.type === 'world_oil_regulation'
+    );
+    const tambangSlot = state.sectorOrder.indexOf('tambang');
+    if (oilIdx !== -1 && oilIdx !== tambangSlot) {
+      const originSector = state.sectorOrder[oilIdx];
+      const temp = activeCards[tambangSlot];
+      activeCards[tambangSlot] = activeCards[oilIdx];
+      activeCards[oilIdx] = temp;
+      swappedFrom[tambangSlot] = originSector;
+      swappedFrom[oilIdx] = 'tambang';
+
+      events.push({
+        id: `ev_${events.length + 1}`,
+        category: 'priority',
+        sector: 'tambang',
+        title: 'World Oil Regulation (Tukar Posisi)',
+        detail: `World Oil Regulation di ${SECTOR_CONFIGS[originSector].name} bertukar kartu dengan ${temp.title} di sektor Tambang.`,
+      });
+    }
+
+    // LANGKAH 3: Tentukan efek efektif untuk Merger (salin kanan, atau kiri jika paling kanan)
+    const effectiveCards: EconomyCard[] = activeCards.map((c, idx) => {
+      if (c.type !== 'merger') return c;
+      const neighborSlot = idx === 3 ? 2 : idx + 1;
+      copiedFrom[idx] = state.sectorOrder[neighborSlot];
+      events.push({
+        id: `ev_${events.length + 1}`,
+        category: 'priority',
+        sector: state.sectorOrder[idx],
+        title: `Merger (${SECTOR_CONFIGS[state.sectorOrder[idx]].name})`,
+        detail: `Merger di ${SECTOR_CONFIGS[state.sectorOrder[idx]].name} menyalin efek "${activeCards[neighborSlot].title}" dari ${SECTOR_CONFIGS[state.sectorOrder[neighborSlot]].name}.`,
+      });
+      return activeCards[neighborSlot];
+    });
+
+    // LANGKAH 4: Resesi berjalan SEBELUM efek kartu lainnya
+    for (let slot = 0; slot < 4; slot++) {
+      if (effectiveCards[slot].type === 'resesi') {
+        const affected: string[] = [];
+        for (const s of state.sectorOrder) {
+          if (getSectorPrice(state, s) > 5) {
+            applyPriceDelta(state, s, -1, 'Resesi', events, slotFlags);
+            affected.push(SECTOR_CONFIGS[s].name);
+          }
+        }
+        if (affected.length === 0) {
+          events.push({
+            id: `ev_${events.length + 1}`,
+            category: 'priority',
+            title: 'Resesi',
+            detail: 'Tidak ada sektor dengan harga di atas 5 sehingga Resesi tidak menurunkan harga.',
+          });
+        }
+      }
+    }
+
+    // LANGKAH 5: Hitung bonus Tax Amnesty untuk semua kartu Hijau minggu ini
+    const greenBonus = effectiveCards.filter((c) => c.type === 'tax_amnesty').length;
+
+    // LANGKAH 6: Jalankan Kartu Ungu Prioritas lainnya (kiri ke kanan)
+    for (let slot = 0; slot < 4; slot++) {
+      const card = effectiveCards[slot];
+      const sector = state.sectorOrder[slot];
+      const sectorName = SECTOR_CONFIGS[sector].name;
+
+      switch (card.type) {
+        case 'world_oil_regulation': {
+          applyPriceDelta(
+            state,
+            sector,
+            1,
+            'World Oil Regulation',
+            events,
+            slotFlags
+          );
+          break;
+        }
+
+        case 'tax_amnesty': {
+          applyPriceDelta(state, sector, 1, 'Tax Amnesty', events, slotFlags);
+          events.push({
+            id: `ev_${events.length + 1}`,
+            category: 'priority',
+            sector,
+            title: 'Bonus Tax Amnesty',
+            detail: `Setiap kartu Hijau pada minggu ini mendapat tambahan +1 poin.`,
+          });
+          break;
+        }
+
+        case 'penerbitan_saham': {
+          const recipients: string[] = [];
+          for (const p of state.players) {
+            if (p.shares[sector] >= 1) {
+              p.shares[sector] += 1;
+              recipients.push(p.name);
+            }
+          }
+          events.push({
+            id: `ev_${events.length + 1}`,
+            category: 'shares',
+            sector,
+            title: `Penerbitan Saham Baru — ${sectorName}`,
+            detail:
+              recipients.length > 0
+                ? `${recipients.join(', ')} masing-masing mendapat +1 saham ${sectorName}.`
+                : `Tidak ada pemain yang memiliki saham ${sectorName}.`,
+          });
+          break;
+        }
+
+        case 'buyback': {
+          applyPriceDelta(state, sector, 1, 'Buyback', events, slotFlags);
+          const sellPrice = getSectorPrice(state, sector);
+          const soldList: string[] = [];
+          for (const p of state.players) {
+            const count = p.shares[sector];
+            if (count > 0) {
+              const proceeds = count * sellPrice;
+              p.coins += proceeds;
+              p.shares[sector] = 0;
+              soldList.push(`${p.name} (${count} lbr → +${proceeds} koin)`);
+            }
+          }
+          events.push({
+            id: `ev_${events.length + 1}`,
+            category: 'cash',
+            sector,
+            title: `Buyback Paksa — ${sectorName}`,
+            detail:
+              soldList.length > 0
+                ? `Seluruh saham ${sectorName} dijual paksa di harga ${sellPrice}: ${soldList.join(', ')}.`
+                : `Tidak ada saham ${sectorName} beredar untuk dijual paksa.`,
+          });
+          break;
+        }
+
+        case 'extra_fee': {
+          const payers: string[] = [];
+          for (const p of state.players) {
+            const count = p.shares[sector];
+            if (count > 0) {
+              const paid = chargeMandatoryFee(
+                state,
+                p,
+                count,
+                `Extra Fee ${sectorName}`,
+                events
+              );
+              payers.push(`${p.name} (-${paid} koin)`);
+            }
+          }
+          events.push({
+            id: `ev_${events.length + 1}`,
+            category: 'cash',
+            sector,
+            title: `Extra Fee — ${sectorName}`,
+            detail:
+              payers.length > 0
+                ? `Pemilik saham ${sectorName} membayar 1 koin/saham: ${payers.join(', ')}.`
+                : `Tidak ada pemilik saham ${sectorName} yang dikenai Extra Fee.`,
+          });
+          break;
+        }
+
+        case 'pajak_jalan': {
+          const payers: string[] = [];
+          for (let rankIdx = 0; rankIdx < state.turnOrder.length; rankIdx++) {
+            const p = getPlayerOrThrow(state, state.turnOrder[rankIdx]);
+            const fee = rankIdx + 1;
+            const paid = chargeMandatoryFee(state, p, fee, 'Pajak Jalan', events);
+            payers.push(`#${fee} ${p.name} (-${paid} koin)`);
+          }
+          events.push({
+            id: `ev_${events.length + 1}`,
+            category: 'cash',
+            title: 'Pajak Jalan',
+            detail: `Setiap pemain membayar sesuai urutan jalannya: ${payers.join(', ')}.`,
+          });
+          break;
+        }
+
+        default:
+          break;
+      }
+    }
+
+    // LANGKAH 7: Jalankan Kartu Reguler (Merah, Hijau, Biru) kiri ke kanan
+    for (let slot = 0; slot < 4; slot++) {
+      const card = effectiveCards[slot];
+      const sector = state.sectorOrder[slot];
+      const sectorName = SECTOR_CONFIGS[sector].name;
+
+      switch (card.type) {
+        case 'anjlok':
+          applyPriceDelta(state, sector, -1, 'Anjlok', events, slotFlags);
+          break;
+        case 'terjun':
+          applyPriceDelta(state, sector, -2, 'Terjun', events, slotFlags);
+          break;
+        case 'crash':
+          applyPriceDelta(state, sector, -3, 'Crash', events, slotFlags);
+          break;
+        case 'naik':
+          applyPriceDelta(
+            state,
+            sector,
+            1 + greenBonus,
+            greenBonus > 0 ? `Naik + Tax Amnesty` : 'Naik',
+            events,
+            slotFlags
+          );
+          break;
+        case 'melaju':
+          applyPriceDelta(
+            state,
+            sector,
+            2 + greenBonus,
+            greenBonus > 0 ? `Melaju + Tax Amnesty` : 'Melaju',
+            events,
+            slotFlags
+          );
+          break;
+        case 'boom':
+          applyPriceDelta(
+            state,
+            sector,
+            3 + greenBonus,
+            greenBonus > 0 ? `Boom + Tax Amnesty` : 'Boom',
+            events,
+            slotFlags
+          );
+          break;
+        case 'dividen': {
+          const payouts: string[] = [];
+          for (const p of state.players) {
+            const count = p.shares[sector];
+            if (count > 0) {
+              p.coins += count;
+              payouts.push(`${p.name} (+${count} koin)`);
+            }
+          }
+          events.push({
+            id: `ev_${events.length + 1}`,
+            category: 'cash',
+            sector,
+            title: `Dividen — ${sectorName}`,
+            detail:
+              payouts.length > 0
+                ? `Pembagian 1 koin/saham ${sectorName}: ${payouts.join(', ')}.`
+                : `Tidak ada pemegang saham ${sectorName} untuk menerima dividen.`,
+          });
+          break;
+        }
+        case 'sideways':
+          events.push({
+            id: `ev_${events.length + 1}`,
+            category: 'info',
+            sector,
+            title: `Sideways — ${sectorName}`,
+            detail: `Harga ${sectorName} tetap di ${getSectorPrice(state, sector)}.`,
+          });
+          break;
+        default:
+          break;
+      }
+    }
+
+    // LANGKAH 8: Stimulus Ekonomi dijalankan SETELAH efek kartu ekonomi lainnya
+    for (let slot = 0; slot < 4; slot++) {
+      if (effectiveCards[slot].type === 'stimulus_ekonomi') {
+        const affected: string[] = [];
+        for (const s of state.sectorOrder) {
+          if (getSectorPrice(state, s) < 5) {
+            applyPriceDelta(state, s, 1, 'Stimulus Ekonomi', events, slotFlags);
+            affected.push(SECTOR_CONFIGS[s].name);
+          }
+        }
+        if (affected.length === 0) {
+          events.push({
+            id: `ev_${events.length + 1}`,
+            category: 'priority',
+            title: 'Stimulus Ekonomi',
+            detail: 'Tidak ada sektor dengan harga di bawah 5 sehingga Stimulus tidak menaikkan harga.',
+          });
+        }
+      }
+    }
+  }
+
+  const reksadanaAfter = getReksadanaPrice(state);
+  const slots: EconomySlotResult[] = state.sectorOrder.map((sector, idx) => ({
+    slotIndex: idx,
+    sector,
+    originalCard: originalCards[idx],
+    finalCard: activeCards[idx],
+    swappedFromSector: swappedFrom[idx],
+    copiedFromSector: copiedFrom[idx],
+    priceBefore: priceBeforeBySector[sector],
+    priceAfter: getSectorPrice(state, sector),
+    triggeredCrash: slotFlags[sector].crash,
+    triggeredSplit: slotFlags[sector].split,
+  }));
+
+  // Bot otomatis siap lanjut
+  const botIds = state.players.filter((p) => p.isBot).map((p) => p.id);
+
+  state.lastEconomySummary = {
+    week: state.week,
+    slots,
+    events,
+    reksadanaBefore,
+    reksadanaAfter,
+    readyPlayerIds: botIds,
+  };
+  state.phase = 'economy';
+
+  pushLog(
+    state,
+    `Fase Ekonomi Minggu ${state.week} selesai. Reksadana: ${reksadanaBefore} → ${reksadanaAfter}.`,
+    'special'
+  );
+}
+
+export function confirmEconomyContinue(
+  state: GameState,
+  playerId: string,
+  forceByHost = false
+): boolean {
+  if (state.phase !== 'economy' || !state.lastEconomySummary) {
+    throw new Error('Saat ini bukan ringkasan Fase Ekonomi.');
+  }
+
+  const player = getPlayerOrThrow(state, playerId);
+  if (forceByHost && player.id !== state.hostId) {
+    throw new Error('Hanya Host yang dapat memaksa lanjut.');
+  }
+
+  if (!state.lastEconomySummary.readyPlayerIds.includes(playerId)) {
+    state.lastEconomySummary.readyPlayerIds.push(playerId);
+  }
+
+  const allHumansReady = state.players
+    .filter((p) => !p.isBot && p.connected)
+    .every((p) => state.lastEconomySummary!.readyPlayerIds.includes(p.id));
+
+  if (!forceByHost && !allHumansReady) {
+    return false;
+  }
+
+  if (state.week >= state.maxWeeks) {
+    finalizeGame(state);
+  } else {
+    state.week += 1;
+    state.phase = 'bidding';
+    for (const p of state.players) {
+      p.currentBid = null;
+      p.hasConfirmedSell = false;
+      p.isSkippedThisActionPhase = false;
+      p.peekedEconomy = null;
+    }
+    pushLog(
+      state,
+      `Minggu ${state.week} dari ${state.maxWeeks} — Fase Bidding dimulai!`,
+      'neutral'
+    );
+  }
+  return true;
+}
+
+function finalizeGame(state: GameState): void {
+  const standings: FinalStanding[] = state.players.map((p) => {
+    const breakdown: FinalStanding['sharesBreakdown'] = [];
+    let portfolioValue = 0;
+
+    for (const asset of ASSET_IDS) {
+      const count = p.shares[asset];
+      const unitPrice = getAssetPrice(state, asset);
+      const subtotal = count * unitPrice;
+      portfolioValue += subtotal;
+      if (count > 0) {
+        breakdown.push({ asset, count, unitPrice, subtotal });
+      }
+    }
+
+    const debtPenalty = p.debts * DEBT_REPAYMENT;
+    const finalScore = p.coins + portfolioValue - debtPenalty;
+
+    return {
+      rank: 0,
+      playerId: p.id,
+      playerName: p.name,
+      avatarColor: p.avatarColor,
+      isBot: p.isBot,
+      cashCoins: p.coins,
+      portfolioValue,
+      sharesBreakdown: breakdown,
+      debts: p.debts,
+      debtPenalty,
+      finalScore,
+    };
+  });
+
+  standings.sort((a, b) => {
+    if (b.finalScore !== a.finalScore) return b.finalScore - a.finalScore;
+    if (a.debts !== b.debts) return a.debts - b.debts;
+    if (b.cashCoins !== a.cashCoins) return b.cashCoins - a.cashCoins;
+    return state.turnOrder.indexOf(a.playerId) - state.turnOrder.indexOf(b.playerId);
+  });
+
+  standings.forEach((s, idx) => {
+    s.rank = idx + 1;
+  });
+
+  state.finalStandings = standings;
+  state.phase = 'game_over';
+
+  const winner = standings[0];
+  pushLog(
+    state,
+    `Permainan Selesai! Pemenang: ${winner.playerName} dengan total kekayaan bersih ${winner.finalScore} koin!`,
+    'special'
+  );
+}
+
+/**
+ * Filter ketat server-authoritative:
+ * Tidak pernah mengirim koin lawan, bid lawan sebelum dibuka, atau hasil intip Info Bursa lawan.
+ */
+export function getPublicGameStateForPlayer(
+  state: GameState,
+  viewerId: string | null
+): PublicGameState {
+  const sectors = {} as Record<SectorId, PublicSectorView>;
+  for (const sector of SECTOR_IDS) {
+    const cfg = SECTOR_CONFIGS[sector];
+    const trackIndex = state.sectorTrackIndices[sector];
+    sectors[sector] = {
+      id: sector,
+      name: cfg.name,
+      shortName: cfg.shortName,
+      slotIndex: state.sectorOrder.indexOf(sector),
+      track: cfg.track,
+      trackIndex,
+      startIndex: cfg.startIndex,
+      price: cfg.track[trackIndex],
+      color: cfg.color,
+      bgTint: cfg.bgTint,
+    };
+  }
+
+  const players: PublicPlayerView[] = state.players.map((p) => {
+    const revealCoins = p.id === viewerId || state.phase === 'game_over';
+    return {
+      id: p.id,
+      name: p.name,
+      avatarColor: p.avatarColor,
+      isBot: p.isBot,
+      connected: p.connected,
+      isHost: p.id === state.hostId,
+      shares: { ...p.shares },
+      debts: p.debts,
+      coins: revealCoins ? p.coins : null,
+      hasSubmittedBid: p.currentBid !== null,
+      hasConfirmedSell: p.hasConfirmedSell,
+      isSkippedThisActionPhase: p.isSkippedThisActionPhase,
+      turnRank: state.turnOrder.indexOf(p.id) + 1,
+    };
+  });
+
+  const viewer = viewerId
+    ? state.players.find((p) => p.id === viewerId) ?? null
+    : null;
+
+  return {
+    roomCode: state.roomCode,
+    hostId: state.hostId,
+    phase: state.phase,
+    week: state.week,
+    maxWeeks: state.maxWeeks,
+    sectorOrder: [...state.sectorOrder],
+    sectors,
+    reksadanaPrice: getReksadanaPrice(state),
+    reksadanaLinked: getReksadanaLinkedSectors(state),
+    turnOrder: [...state.turnOrder],
+    activePlayerId: getActivePlayerId(state),
+    marketCards: state.marketCards.map((c) => ({ ...c })),
+    marketDeckCount: state.marketDeck.length,
+    economyDeckCount: state.economyDeck.length,
+    lastBiddingResults: state.lastBiddingResults.map((r) => ({ ...r })),
+    lastEconomySummary: state.lastEconomySummary
+      ? {
+          ...state.lastEconomySummary,
+          readyPlayerIds: [...state.lastEconomySummary.readyPlayerIds],
+        }
+      : null,
+    players,
+    me: viewer
+      ? {
+          id: viewer.id,
+          name: viewer.name,
+          isHost: viewer.id === state.hostId,
+          coins: viewer.coins,
+          debts: viewer.debts,
+          maxDebts: MAX_DEBTS_PER_PLAYER,
+          myBid: viewer.currentBid,
+          canBidZeroEmergency:
+            viewer.coins < 1 && viewer.debts >= MAX_DEBTS_PER_PLAYER,
+          hasSubmittedBid: viewer.currentBid !== null,
+          hasConfirmedSell: viewer.hasConfirmedSell,
+          isSkippedThisActionPhase: viewer.isSkippedThisActionPhase,
+          peekedEconomy: viewer.peekedEconomy
+            ? viewer.peekedEconomy.map((item) => ({ ...item }))
+            : null,
+        }
+      : null,
+    logs: state.logs.slice(0, 45),
+    finalStandings: state.finalStandings,
+  };
+}

@@ -1,0 +1,547 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  SECTOR_CONFIGS,
+  SECTOR_IDS,
+  createEconomyDeck,
+  createMarketDeck,
+} from '../shared/constants.ts';
+import type { EconomyCard, EconomyCardType, GameState, SectorId } from '../shared/types.ts';
+import {
+  addPlayerToLobby,
+  confirmEconomyContinue,
+  createInitialGameState,
+  getActivePlayerId,
+  getPublicGameStateForPlayer,
+  getReksadanaPrice,
+  getSectorPrice,
+  playActionTurn,
+  startGame,
+  submitBid,
+  submitSellOrder,
+  takeDebt,
+} from '../server/engine.ts';
+
+function makeDeterministicRng(seed = 42): () => number {
+  let s = seed;
+  return () => {
+    s = (s * 1664525 + 1013904223) % 4294967296;
+    return s / 4294967296;
+  };
+}
+
+function makeStarted3PlayerGame(seed = 7): {
+  state: GameState;
+  p1: string;
+  p2: string;
+  p3: string;
+} {
+  const { state, host } = createInitialGameState('TEST', 'Andi');
+  const b = addPlayerToLobby(state, 'Budi');
+  const c = addPlayerToLobby(state, 'Citra');
+  startGame(state, makeDeterministicRng(seed));
+  return { state, p1: host.id, p2: b.id, p3: c.id };
+}
+
+function findEconomyCard(type: EconomyCardType): EconomyCard {
+  const card = createEconomyDeck().find((c) => c.type === type);
+  assert.ok(card, `Economy card ${type} must exist`);
+  return { ...card, id: `test_${type}_${Math.random()}` };
+}
+
+function setUpSellToEconomy(
+  state: GameState,
+  sectorOrder: [SectorId, SectorId, SectorId, SectorId],
+  cards: [EconomyCard, EconomyCard, EconomyCard, EconomyCard]
+): void {
+  state.sectorOrder = [...sectorOrder];
+  state.phase = 'sell';
+  for (const p of state.players) {
+    p.hasConfirmedSell = false;
+  }
+  state.economyDeck.unshift(...cards);
+  for (const p of state.players) {
+    submitSellOrder(state, p.id, {});
+  }
+}
+
+describe('Stocklab Deck & Setup Rules', () => {
+  it('has exact 60-card Market Deck composition per sector + reksadana', () => {
+    const deck = createMarketDeck();
+    assert.equal(deck.length, 60);
+
+    for (const sector of SECTOR_IDS) {
+      const cards = deck.filter((c) => c.sector === sector);
+      assert.equal(cards.length, 12);
+      assert.equal(cards.filter((c) => c.action === 'info_bursa').length, 4);
+      assert.equal(cards.filter((c) => c.action === 'quickbuy').length, 1);
+      assert.equal(cards.filter((c) => c.action === 'akuisisi').length, 2);
+      assert.equal(cards.filter((c) => c.action === 'rumor').length, 3);
+      assert.equal(cards.filter((c) => c.action === 'trading_fee').length, 2);
+    }
+
+    const rek = deck.filter((c) => c.sector === 'reksadana');
+    assert.equal(rek.length, 12);
+    assert.equal(rek.filter((c) => c.action === 'info_bursa').length, 0);
+    assert.equal(rek.filter((c) => c.action === 'quickbuy').length, 4);
+    assert.equal(rek.filter((c) => c.action === 'akuisisi').length, 2);
+    assert.equal(rek.filter((c) => c.action === 'rumor').length, 2);
+    assert.equal(rek.filter((c) => c.action === 'trading_fee').length, 4);
+  });
+
+  it('has exact 36-card Economy Deck composition', () => {
+    const deck = createEconomyDeck();
+    assert.equal(deck.length, 36);
+    assert.equal(deck.filter((c) => c.color === 'merah').length, 9);
+    assert.equal(deck.filter((c) => c.color === 'hijau').length, 9);
+    assert.equal(deck.filter((c) => c.color === 'biru').length, 8);
+    assert.equal(deck.filter((c) => c.color === 'ungu').length, 10);
+  });
+
+  it('starts every sector at price 5 with exact tracks and Reksadana = floor((left+right)/2)', () => {
+    const { state } = makeStarted3PlayerGame();
+    for (const s of SECTOR_IDS) {
+      assert.equal(getSectorPrice(state, s), 5);
+    }
+    assert.equal(getReksadanaPrice(state), 5);
+
+    // Move left linked sector to 6 and right linked sector to 9 -> floor((6+9)/2) = 7
+    state.sectorOrder = ['keuangan', 'konsumer', 'tambang', 'agrikultur'];
+    state.sectorTrackIndices.konsumer = SECTOR_CONFIGS.konsumer.track.indexOf(6);
+    state.sectorTrackIndices.tambang = SECTOR_CONFIGS.tambang.track.indexOf(9);
+    assert.equal(getReksadanaPrice(state), 7);
+  });
+});
+
+describe('Bidding & Secret State Rules', () => {
+  it('enforces minimum bid 1, pays all bids to bank, and tie-breaks by smaller previous order', () => {
+    const { state } = makeStarted3PlayerGame();
+    const [firstPrev, secondPrev, thirdPrev] = state.turnOrder;
+
+    // Bid 0 ditolak
+    assert.throws(() => submitBid(state, firstPrev, 0), /Minimal bidding adalah 1/);
+
+    // Bid rahasia belum terbongkar sebelum semua masuk
+    submitBid(state, firstPrev, 3);
+    const viewForSecond = getPublicGameStateForPlayer(state, secondPrev);
+    const firstPublic = viewForSecond.players.find((p) => p.id === firstPrev)!;
+    assert.equal(firstPublic.coins, null, 'Koin lawan wajib null (rahasia)');
+    assert.equal(firstPublic.hasSubmittedBid, true);
+
+    // secondPrev dan firstPrev sama-sama bid 3; thirdPrev bid 5
+    submitBid(state, secondPrev, 3);
+    const resolved = submitBid(state, thirdPrev, 5);
+    assert.equal(resolved, true);
+    assert.equal(state.phase, 'action');
+
+    // Urutan baru: thirdPrev (5), lalu firstPrev (3, prev rank 1), lalu secondPrev (3, prev rank 2)
+    assert.deepEqual(state.turnOrder, [thirdPrev, firstPrev, secondPrev]);
+
+    // Koin terpotong semua ke bank
+    assert.equal(state.players.find((p) => p.id === thirdPrev)!.coins, 10);
+    assert.equal(state.players.find((p) => p.id === firstPrev)!.coins, 12);
+    assert.equal(state.players.find((p) => p.id === secondPrev)!.coins, 12);
+
+    // Bursa terbuka = 3 * 2 = 6 kartu
+    assert.equal(state.marketCards.length, 6);
+  });
+});
+
+describe('5 Kartu Aksi & Utang Rules', () => {
+  it('Info Bursa grants +2 coins and private peek of top 2 economy cards', () => {
+    const { state } = makeStarted3PlayerGame();
+    const [a, b, c] = state.turnOrder;
+    submitBid(state, a, 3);
+    submitBid(state, b, 2);
+    submitBid(state, c, 1);
+
+    const active = getActivePlayerId(state)!;
+    state.marketCards[0] = { id: 'ib_1', sector: 'keuangan', action: 'info_bursa' };
+    const top0 = state.economyDeck[0];
+    const top1 = state.economyDeck[1];
+
+    playActionTurn(state, active, { cardId: 'ib_1', mode: 'use_action' });
+
+    const activePlayer = state.players.find((p) => p.id === active)!;
+    assert.equal(activePlayer.coins, 14); // 15 - 3 + 2
+    assert.equal(activePlayer.peekedEconomy?.length, 2);
+    assert.equal(activePlayer.peekedEconomy?.[0].card.id, top0.id);
+    assert.equal(activePlayer.peekedEconomy?.[1].card.id, top1.id);
+
+    // Pemain lain tidak boleh melihat intipan
+    const otherView = getPublicGameStateForPlayer(state, b);
+    assert.equal(otherView.me?.peekedEconomy, null);
+  });
+
+  it('Rumor moves any non-reksadana sector +/-1 step and cannot trigger Crash/Split', () => {
+    const { state } = makeStarted3PlayerGame();
+    const [a, b, c] = state.turnOrder;
+    submitBid(state, a, 3);
+    submitBid(state, b, 2);
+    submitBid(state, c, 1);
+
+    // Tambang track: [2, 3, 5, 6, 8, 9]
+    state.sectorTrackIndices.tambang = 0; // harga 2 (batas bawah)
+    state.marketCards[0] = { id: 'rm_1', sector: 'konsumer', action: 'rumor' };
+
+    assert.throws(
+      () =>
+        playActionTurn(state, a, {
+          cardId: 'rm_1',
+          mode: 'use_action',
+          targetSector: 'tambang',
+          direction: -1,
+        }),
+      /Stock Crash/
+    );
+
+    // Naik 1 langkah: 2 -> 3 berhasil
+    playActionTurn(state, a, {
+      cardId: 'rm_1',
+      mode: 'use_action',
+      targetSector: 'tambang',
+      direction: 1,
+    });
+    assert.equal(getSectorPrice(state, 'tambang'), 3);
+  });
+
+  it('Quickbuy discards itself, saves 2 other cards, charges Trading Fee if picked, and skips rest of action phase', () => {
+    const { state } = makeStarted3PlayerGame();
+    const [a, b, c] = state.turnOrder;
+    submitBid(state, a, 3);
+    submitBid(state, b, 2);
+    submitBid(state, c, 1);
+
+    state.marketCards = [
+      { id: 'qb_0', sector: 'reksadana', action: 'quickbuy' },
+      { id: 'c_1', sector: 'tambang', action: 'rumor' },
+      { id: 'c_2', sector: 'tambang', action: 'trading_fee' },
+      { id: 'c_3', sector: 'keuangan', action: 'info_bursa' },
+      { id: 'c_4', sector: 'konsumer', action: 'rumor' },
+      { id: 'c_5', sector: 'agrikultur', action: 'rumor' },
+    ];
+
+    const playerA = state.players.find((p) => p.id === a)!;
+    const coinsBefore = playerA.coins; // 12
+
+    playActionTurn(state, a, {
+      cardId: 'qb_0',
+      mode: 'use_action',
+      quickbuyCardIds: ['c_1', 'c_2'],
+    });
+
+    // Dapat 2 Tambang, dan karena c_2 adalah trading_fee saat sudah punya 2 Tambang, bayar 2 koin
+    assert.equal(playerA.shares.tambang, 2);
+    assert.equal(playerA.coins, coinsBefore - 2);
+    assert.equal(playerA.isSkippedThisActionPhase, true);
+    assert.equal(state.marketCards.length, 3);
+
+    // Giliran lanjut ke b -> c -> lalu skip a -> kembali ke b!
+    assert.equal(getActivePlayerId(state), b);
+    playActionTurn(state, b, { cardId: 'c_3', mode: 'keep' });
+    assert.equal(getActivePlayerId(state), c);
+    playActionTurn(state, c, { cardId: 'c_4', mode: 'keep' });
+    assert.equal(getActivePlayerId(state), b);
+  });
+
+  it('Trading Fee charges 1 coin per share when saved, or sells 1 sector before Fase Jual when used', () => {
+    const { state } = makeStarted3PlayerGame();
+    const [a, b, c] = state.turnOrder;
+    submitBid(state, a, 3);
+    submitBid(state, b, 2);
+    submitBid(state, c, 1);
+
+    const playerA = state.players.find((p) => p.id === a)!;
+    playerA.shares.keuangan = 2; // sudah punya 2 keuangan
+
+    state.marketCards[0] = { id: 'tf_1', sector: 'keuangan', action: 'trading_fee' };
+    state.marketCards[1] = { id: 'tf_2', sector: 'tambang', action: 'trading_fee' };
+
+    // Simpan kartu trading fee Keuangan -> sekarang punya 3 Keuangan -> bayar 3 koin
+    const coinsBefore = playerA.coins; // 12
+    playActionTurn(state, a, { cardId: 'tf_1', mode: 'keep' });
+    assert.equal(playerA.shares.keuangan, 3);
+    assert.equal(playerA.coins, coinsBefore - 3);
+
+    // Pemain B pakai Trading Fee sebagai aksi untuk jual 2 saham Agrikultur sebelum Fase Jual
+    const playerB = state.players.find((p) => p.id === b)!;
+    playerB.shares.agrikultur = 2;
+    const bCoinsBefore = playerB.coins;
+    playActionTurn(state, b, {
+      cardId: 'tf_2',
+      mode: 'use_action',
+      sellAsset: 'agrikultur',
+      sellQuantity: 2,
+    });
+    assert.equal(playerB.shares.agrikultur, 0);
+    assert.equal(playerB.coins, bCoinsBefore + 10); // 2 * harga 5
+  });
+
+  it('Akuisisi checks share >= target, excludes Reksadana, transfers 1 share, and bank pays floor(price/2)', () => {
+    const { state } = makeStarted3PlayerGame();
+    const [a, b, c] = state.turnOrder;
+    submitBid(state, a, 3);
+    submitBid(state, b, 2);
+    submitBid(state, c, 1);
+
+    const playerA = state.players.find((p) => p.id === a)!;
+    const playerB = state.players.find((p) => p.id === b)!;
+    playerA.shares.keuangan = 1;
+    playerB.shares.keuangan = 2; // B lebih banyak -> harus ditolak
+
+    state.marketCards[0] = { id: 'aq_1', sector: 'tambang', action: 'akuisisi' };
+
+    assert.throws(
+      () =>
+        playActionTurn(state, a, {
+          cardId: 'aq_1',
+          mode: 'use_action',
+          targetPlayerId: b,
+          targetSector: 'keuangan',
+        }),
+      /Syarat Akuisisi tidak terpenuhi/
+    );
+
+    // Sekarang A punya 2 Keuangan (>= 2) dan harga Keuangan = 7 -> kompensasi = floor(7/2) = 3
+    playerA.shares.keuangan = 2;
+    state.sectorTrackIndices.keuangan = SECTOR_CONFIGS.keuangan.track.indexOf(7);
+    const bCoinsBefore = playerB.coins;
+    const aCoinsBefore = playerA.coins;
+
+    playActionTurn(state, a, {
+      cardId: 'aq_1',
+      mode: 'use_action',
+      targetPlayerId: b,
+      targetSector: 'keuangan',
+    });
+
+    assert.equal(playerA.shares.keuangan, 3);
+    assert.equal(playerB.shares.keuangan, 1);
+    assert.equal(playerA.coins, aCoinsBefore, 'Pengakuisisi tidak membayar kompensasi');
+    assert.equal(playerB.coins, bCoinsBefore + 3, 'Bank membayar floor(7/2)=3 ke korban');
+  });
+
+  it('Utang allows max 5 debts (+10 each) and deducts 13 per debt at end of game', () => {
+    const { state } = makeStarted3PlayerGame();
+    const pId = state.players[0].id;
+
+    for (let i = 0; i < 5; i++) {
+      takeDebt(state, pId);
+    }
+    assert.equal(state.players[0].debts, 5);
+    assert.equal(state.players[0].coins, 15 + 50);
+    assert.throws(() => takeDebt(state, pId), /Jatah utang habis/);
+  });
+});
+
+describe('Economy Cards, Crash/Split & All 10 Purple Priority Cards', () => {
+  it('triggers Stock Crash and Stock Split accurately', () => {
+    const { state } = makeStarted3PlayerGame();
+    state.players[0].shares.tambang = 3;
+    state.players[0].shares.keuangan = 2;
+
+    // Tambang di 2 (idx 0) kena Anjlok (-1) -> Crash! Saham ditarik, harga reset ke 5
+    state.sectorTrackIndices.tambang = 0;
+    // Keuangan di 9 (idx 6) kena Naik (+1) -> Split! Saham x2 (2->4), harga reset ke 5
+    state.sectorTrackIndices.keuangan = SECTOR_CONFIGS.keuangan.track.length - 1;
+
+    setUpSellToEconomy(
+      state,
+      ['tambang', 'keuangan', 'konsumer', 'agrikultur'],
+      [
+        findEconomyCard('anjlok'),
+        findEconomyCard('naik'),
+        findEconomyCard('sideways'),
+        findEconomyCard('sideways'),
+      ]
+    );
+
+    assert.equal(state.players[0].shares.tambang, 0);
+    assert.equal(getSectorPrice(state, 'tambang'), 5);
+    assert.equal(state.players[0].shares.keuangan, 4);
+    assert.equal(getSectorPrice(state, 'keuangan'), 5);
+  });
+
+  it('Restrukturisasi Ekonomi cancels all other economy cards and resets all sectors to 5', () => {
+    const { state } = makeStarted3PlayerGame();
+    state.sectorTrackIndices.keuangan = 6; // 9
+    state.sectorTrackIndices.tambang = 0; // 2
+    state.players[0].shares.konsumer = 4;
+    const coinsBefore = state.players[0].coins;
+
+    setUpSellToEconomy(
+      state,
+      ['keuangan', 'konsumer', 'agrikultur', 'tambang'],
+      [
+        findEconomyCard('boom'),
+        findEconomyCard('dividen'),
+        findEconomyCard('restrukturisasi_ekonomi'),
+        findEconomyCard('crash'),
+      ]
+    );
+
+    for (const s of SECTOR_IDS) {
+      assert.equal(getSectorPrice(state, s), 5);
+    }
+    assert.equal(state.players[0].coins, coinsBefore, 'Dividen harus ikut dibatalkan');
+  });
+
+  it('World Oil Regulation swaps with Tambang, raises Tambang +1, and runs Tambang old card on origin sector', () => {
+    const { state } = makeStarted3PlayerGame();
+    setUpSellToEconomy(
+      state,
+      ['keuangan', 'konsumer', 'agrikultur', 'tambang'],
+      [
+        findEconomyCard('world_oil_regulation'),
+        findEconomyCard('sideways'),
+        findEconomyCard('sideways'),
+        findEconomyCard('melaju'), // +2 di Tambang, harus pindah ke Keuangan!
+      ]
+    );
+
+    // Tambang dapat World Oil Regulation (+1): 5 -> 6
+    assert.equal(getSectorPrice(state, 'tambang'), 6);
+    // Keuangan dapat Melaju (+2): [1,3,4,5,6,7,9] idx 3 -> idx 5 = 7
+    assert.equal(getSectorPrice(state, 'keuangan'), 7);
+  });
+
+  it('Resesi runs before others (>5 down 1) and Stimulus runs after others (<5 up 1)', () => {
+    const { state } = makeStarted3PlayerGame();
+    state.sectorTrackIndices.keuangan = SECTOR_CONFIGS.keuangan.track.indexOf(6); // >5
+    state.sectorTrackIndices.konsumer = SECTOR_CONFIGS.konsumer.track.indexOf(4); // <5
+
+    setUpSellToEconomy(
+      state,
+      ['keuangan', 'konsumer', 'agrikultur', 'tambang'],
+      [
+        findEconomyCard('resesi'),
+        findEconomyCard('stimulus_ekonomi'),
+        findEconomyCard('anjlok'), // Agrikultur: 5 -> 4 (lalu Stimulus naikin lagi 4 -> 5!)
+        findEconomyCard('sideways'),
+      ]
+    );
+
+    // Keuangan: 6 -> Resesi -> 5 (tidak < 5, jadi Stimulus tidak sentuh)
+    assert.equal(getSectorPrice(state, 'keuangan'), 5);
+    // Konsumer: 4 -> Stimulus -> 5
+    assert.equal(getSectorPrice(state, 'konsumer'), 5);
+    // Agrikultur: 5 -> Anjlok -> 4 -> Stimulus -> 5
+    assert.equal(getSectorPrice(state, 'agrikultur'), 5);
+  });
+
+  it('Tax Amnesty raises its sector +1 and adds +1 to every Green card', () => {
+    const { state } = makeStarted3PlayerGame();
+    setUpSellToEconomy(
+      state,
+      ['keuangan', 'konsumer', 'agrikultur', 'tambang'],
+      [
+        findEconomyCard('tax_amnesty'), // Keuangan 5 -> 6
+        findEconomyCard('naik'), // Konsumer +1 +1 bonus = +2 -> 5 -> 7
+        findEconomyCard('sideways'),
+        findEconomyCard('sideways'),
+      ]
+    );
+
+    assert.equal(getSectorPrice(state, 'keuangan'), 6);
+    assert.equal(getSectorPrice(state, 'konsumer'), 7);
+  });
+
+  it('Buyback raises +1 then force-sells all shares, Penerbitan Saham adds +1 share, Extra Fee & Pajak Jalan charge correctly', () => {
+    const { state } = makeStarted3PlayerGame();
+    const [r1, r2, r3] = state.turnOrder.map((id) => state.players.find((p) => p.id === id)!);
+    r1.shares.keuangan = 2;
+    r1.shares.konsumer = 1;
+    r2.shares.agrikultur = 3;
+    const r1Before = r1.coins;
+    const r2Before = r2.coins;
+    const r3Before = r3.coins;
+
+    setUpSellToEconomy(
+      state,
+      ['keuangan', 'konsumer', 'agrikultur', 'tambang'],
+      [
+        findEconomyCard('buyback'), // Keuangan 5->6, r1 jual paksa 2*6 = +12
+        findEconomyCard('penerbitan_saham'), // r1 punya 1 Konsumer -> jadi 2; r2/r3 tetap 0
+        findEconomyCard('extra_fee'), // r2 punya 3 Agrikultur -> bayar 3
+        findEconomyCard('pajak_jalan'), // r1 bayar 1, r2 bayar 2, r3 bayar 3
+      ]
+    );
+
+    assert.equal(getSectorPrice(state, 'keuangan'), 6);
+    assert.equal(r1.shares.keuangan, 0);
+    assert.equal(r1.coins, r1Before + 12 - 1);
+    assert.equal(r1.shares.konsumer, 2);
+    assert.equal(r2.shares.konsumer, 0);
+    assert.equal(r2.coins, r2Before - 3 - 2);
+    assert.equal(r3.coins, r3Before - 3);
+  });
+
+  it('Merger copies right neighbor, or left neighbor when in rightmost slot 3', () => {
+    const { state } = makeStarted3PlayerGame();
+    // Merger di slot 3 (paling kanan) -> salin slot 2 (melaju +2)
+    setUpSellToEconomy(
+      state,
+      ['keuangan', 'konsumer', 'agrikultur', 'tambang'],
+      [
+        findEconomyCard('sideways'),
+        findEconomyCard('sideways'),
+        findEconomyCard('melaju'), // Agrikultur: 5 -> 8
+        findEconomyCard('merger'), // Tambang salin melaju (+2): 5 -> 8
+      ]
+    );
+
+    assert.equal(getSectorPrice(state, 'agrikultur'), 8);
+    assert.equal(getSectorPrice(state, 'tambang'), 8);
+  });
+});
+
+describe('Full 6-Week End-to-End Game Simulation', () => {
+  it('completes all 6 weeks cleanly and calculates final standings with share liquidation & debt 13x', () => {
+    const { state } = makeStarted3PlayerGame(99);
+    // Pemain 0 ambil 1 utang di minggu 1
+    takeDebt(state, state.players[0].id);
+
+    for (let week = 1; week <= 6; week++) {
+      assert.equal(state.week, week);
+      assert.equal(state.phase, 'bidding');
+
+      for (const p of state.players) {
+        if (p.coins < 1 && p.debts < 5) takeDebt(state, p.id);
+        submitBid(state, p.id, p.coins >= 1 ? 1 : 0);
+      }
+
+      assert.equal(state.phase, 'action');
+      while (state.phase === 'action') {
+        const activeId = getActivePlayerId(state)!;
+        const active = state.players.find((p) => p.id === activeId)!;
+        // Pilih kartu non-trading_fee atau ambil utang bila perlu
+        const safeCard =
+          state.marketCards.find((c) => c.action !== 'trading_fee') ??
+          state.marketCards[0];
+        if (safeCard.action === 'trading_fee') {
+          const fee = active.shares[safeCard.sector] + 1;
+          while (active.coins < fee && active.debts < 5) takeDebt(state, active.id);
+        }
+        playActionTurn(state, activeId, { cardId: safeCard.id, mode: 'keep' });
+      }
+
+      assert.equal(state.phase, 'sell');
+      for (const p of state.players) {
+        submitSellOrder(state, p.id, {});
+      }
+
+      assert.equal(state.phase, 'economy');
+      confirmEconomyContinue(state, state.hostId, true);
+    }
+
+    assert.equal(state.phase, 'game_over');
+    assert.equal(state.finalStandings.length, 3);
+    assert.equal(state.finalStandings[0].rank, 1);
+
+    // Pastikan tagihan utang pemain 0 = debts * 13
+    const s0 = state.finalStandings.find((s) => s.playerId === state.players[0].id)!;
+    assert.ok(s0.debts >= 1);
+    assert.equal(s0.debtPenalty, s0.debts * 13);
+    assert.equal(s0.finalScore, s0.cashCoins + s0.portfolioValue - s0.debtPenalty);
+  });
+});

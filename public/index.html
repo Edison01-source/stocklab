@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Stocklab by Money Lab — Multiplayer Board Game</title>
+  <meta
+    name="description"
+    content="Game papan investasi saham Stocklab by Money Lab versi multiplayer lintas perangkat lokal dengan koin rahasia, bidding, kartu aksi, dan fase ekonomi."
+  />
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230F5C46'/%3E%3Ctext x='32' y='42' text-anchor='middle' font-family='sans-serif' font-weight='700' font-size='28' fill='%23F6E7C1'%3ESL%3C/text%3E%3C/svg%3E"
+  />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Toast notifications -->
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <!-- Landing / Entry Screen -->
+    <section id="view-entry" class="entry-view">
+      <header class="entry-header">
+        <div class="brand-lockup">
+          <div class="brand-emblem" aria-hidden="true">SL</div>
+          <div>
+            <h1 class="brand-title">STOCKLAB</h1>
+            <p class="brand-subtitle">by Money Lab · Edisi Multiplayer Lokal</p>
+          </div>
+        </div>
+        <button id="btn-rules-entry" class="btn btn-ghost" type="button">
+          Panduan Aturan
+        </button>
+      </header>
+
+      <main class="entry-grid">
+        <article class="surface-card entry-hero">
+          <p class="eyebrow">Papan Investasi &amp; Strategi Bursa · 3–5 Pemain · 6 Minggu</p>
+          <h2>Kelola 15 koin rahasia, menangkan antrian bursa, dan kuasai 4 sektor saham.</h2>
+          <p class="lead-text">
+            Setiap perangkat terhubung ke server lokal secara <em>real-time</em>. Saldo koin,
+            tawaran bidding, dan intipan <strong>Info Bursa</strong> dijaga rahasia di sisi server
+            sehingga tidak dapat diintip pemain lain.
+          </p>
+
+          <dl class="feature-strip">
+            <div>
+              <dt>4 Sektor + Reksadana</dt>
+              <dd>Keuangan, Konsumer, Agrikultur, Tambang diacak tiap sesi; Reksadana terhubung di tengah.</dd>
+            </div>
+            <div>
+              <dt>60 Kartu Bursa</dt>
+              <dd>Info Bursa, Rumor, Quickbuy, Trading Fee, dan Akuisisi dengan efek strategis.</dd>
+            </div>
+            <div>
+              <dt>36 Kartu Ekonomi</dt>
+              <dd>Merah, Hijau, Biru, serta 10 Kartu Prioritas Ungu dengan Crash &amp; Stock Split.</dd>
+            </div>
+          </dl>
+        </article>
+
+        <section class="surface-card entry-panel" aria-label="Masuk atau Buat Room">
+          <div class="connection-badge" id="ws-status-entry">
+            <span class="status-dot"></span>
+            <span class="status-label">Menghubungkan server...</span>
+          </div>
+
+          <div class="form-group">
+            <label for="input-player-name">Nama Pemain</label>
+            <input
+              id="input-player-name"
+              type="text"
+              maxlength="20"
+              placeholder="Contoh: Bima, Nadya, Raka"
+              autocomplete="nickname"
+            />
+          </div>
+
+          <div class="entry-actions">
+            <div class="action-block">
+              <h3>Buat Room Baru</h3>
+              <p class="muted-text">Jadi Host dan bagikan kode room atau alamat Wi-Fi ke teman.</p>
+              <button id="btn-create-room" class="btn btn-primary btn-full" type="button">
+                Buat Room Stocklab
+              </button>
+            </div>
+
+            <div class="divider-row"><span>atau gabung room</span></div>
+
+            <div class="action-block">
+              <h3>Gabung Room yang Ada</h3>
+              <div class="join-row">
+                <input
+                  id="input-room-code"
+                  type="text"
+                  maxlength="6"
+                  placeholder="KODE"
+                  class="mono-input uppercase-input"
+                />
+                <button id="btn-join-room" class="btn btn-secondary" type="button">
+                  Gabung
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <p class="tip-footnote">
+            Tips testing 1 laptop: buka beberapa tab browser untuk menyimulasikan 3–5 pemain berbeda,
+            atau tambahkan Bot AI di dalam Lobby.
+          </p>
+        </section>
+      </main>
+    </section>
+
+    <!-- Lobby View -->
+    <section id="view-lobby" class="lobby-view hidden"></section>
+
+    <!-- Active Game Tabletop View -->
+    <section id="view-game" class="game-view hidden">
+      <!-- Top Sticky Header & Secret Wallet -->
+      <header id="game-topbar" class="game-topbar"></header>
+
+      <!-- Main Tabletop Layout -->
+      <main class="tabletop-main">
+        <!-- 5-Column Price Track Board -->
+        <section id="price-board" class="price-board" aria-label="Papan Harga Saham"></section>
+
+        <!-- Two-Column Workspace: Active Phase Table + Sidebar (Players & Log) -->
+        <div class="workspace-grid">
+          <section id="phase-stage" class="phase-stage" aria-label="Area Fase Permainan"></section>
+
+          <aside class="side-column">
+            <section id="players-panel" class="surface-card players-panel" aria-label="Daftar Pemain"></section>
+            <section id="log-panel" class="surface-card log-panel" aria-label="Catatan Bursa"></section>
+          </aside>
+        </div>
+      </main>
+    </section>
+
+    <!-- Interactive Action Modal -->
+    <div id="action-modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div id="action-modal-content" class="modal-dialog"></div>
+    </div>
+
+    <!-- Rules & Reference Modal -->
+    <div id="rules-modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div id="rules-modal-content" class="modal-dialog modal-wide"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

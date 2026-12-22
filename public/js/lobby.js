@@ -1,0 +1,308 @@
+import { copyToClipboard, esc } from './utils.js';
+
+export function renderLobbyView(container, state, networkInfo, handlers) {
+  const me = state.me;
+  const isHost = Boolean(me?.isHost);
+  const count = state.players.length;
+  const canStart = count >= 3 && count <= 5;
+
+  const baseLanUrls = networkInfo?.lanUrls ?? [];
+  const currentOrigin = window.location.origin;
+  const shareLinks = [];
+
+  for (const url of baseLanUrls) {
+    shareLinks.push({
+      label: 'Wi-Fi / LAN (untuk HP teman)',
+      url: `${url}/?room=${state.roomCode}`,
+    });
+  }
+  const currentLink = `${currentOrigin}/?room=${state.roomCode}`;
+  if (!shareLinks.some((item) => item.url === currentLink)) {
+    shareLinks.push({
+      label: 'Browser lokal (tab lain di perangkat ini)',
+      url: currentLink,
+    });
+  }
+
+  container.innerHTML = `
+    <header class="entry-header">
+      <div class="brand-lockup">
+        <div class="brand-emblem">SL</div>
+        <div>
+          <h1 class="brand-title">LOBBY STOCKLAB</h1>
+          <p class="brand-subtitle">Siapkan 3–5 pemain sebelum memulai 6 minggu bursa</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-rules-lobby" class="btn btn-ghost" type="button">Panduan Aturan</button>
+        <button id="btn-leave-lobby" class="btn btn-secondary" type="button">Keluar Room</button>
+      </div>
+    </header>
+
+    <div class="lobby-grid">
+      <section class="surface-card lobby-card">
+        <div class="room-code-box">
+          <div>
+            <div class="room-code-label">Kode Room</div>
+            <div class="room-code-value">${esc(state.roomCode)}</div>
+          </div>
+          <button id="btn-copy-code" class="btn btn-secondary btn-sm" type="button">
+            Salin Kode
+          </button>
+        </div>
+
+        <div class="lan-links-box">
+          <h4>Ajak Teman di Wi-Fi yang Sama</h4>
+          <p class="muted-text" style="margin-bottom: 10px; font-size: 0.82rem;">
+            Buka alamat ini di browser HP/laptop lain yang satu jaringan Wi-Fi dengan laptop server:
+          </p>
+          ${shareLinks
+            .map(
+              (item, idx) => `
+              <div class="lan-url-row">
+                <div>
+                  <div style="font-family: var(--font-body); font-size: 0.72rem; color: var(--ink-muted);">${esc(item.label)}</div>
+                  <div>${esc(item.url)}</div>
+                </div>
+                <button class="btn btn-ghost btn-sm btn-copy-url" data-url="${esc(item.url)}" data-idx="${idx}" type="button">
+                  Salin
+                </button>
+              </div>
+            `
+            )
+            .join('')}
+        </div>
+
+        <div class="muted-text" style="font-size: 0.84rem;">
+          <strong>Ringkasan Sesi:</strong> Modal awal <strong>15 koin</strong> (rahasia) ·
+          <strong>6 Minggu</strong> · 4 Sektor diacak + Reksadana di tengah ·
+          Urutan fase: <strong>Bidding → Bursa → Jual → Ekonomi</strong>.
+        </div>
+      </section>
+
+      <section class="surface-card lobby-card">
+        <div class="panel-title-row">
+          <h3>Daftar Pemain (${count}/5)</h3>
+          <span class="tag ${canStart ? 'tag-emerald' : 'tag-gold'}">
+            ${canStart ? 'Siap Dimulai' : `Butuh ${Math.max(0, 3 - count)} pemain lagi`}
+          </span>
+        </div>
+
+        <div class="roster-list">
+          ${state.players
+            .map(
+              (p) => `
+              <div class="roster-item">
+                <div class="roster-player-info">
+                  <span class="avatar-circle" style="background:${esc(p.avatarColor)}">
+                    ${esc((p.name.replace(/^Bot\s+/i, '').slice(0, 1) || '?').toUpperCase())}
+                  </span>
+                  <div>
+                    <div style="font-weight: 700;">
+                      ${esc(p.name)}
+                      ${p.id === me?.id ? '<span class="tag tag-emerald">Kamu</span>' : ''}
+                    </div>
+                    <div style="display:flex; gap:6px; margin-top:2px;">
+                      ${p.isHost ? '<span class="tag tag-gold">Host</span>' : ''}
+                      ${p.isBot ? '<span class="tag tag-blue">Bot AI</span>' : ''}
+                      ${!p.connected && !p.isBot ? '<span class="tag tag-red">Terputus</span>' : ''}
+                    </div>
+                  </div>
+                </div>
+                ${
+                  isHost && !p.isHost
+                    ? `<button class="btn btn-ghost btn-sm btn-remove-player" data-player-id="${esc(p.id)}" type="button">Hapus</button>`
+                    : ''
+                }
+              </div>
+            `
+            )
+            .join('')}
+        </div>
+
+        ${
+          isHost
+            ? `
+            <div style="display:flex; flex-direction:column; gap:10px;">
+              <button
+                id="btn-add-bot"
+                class="btn btn-secondary btn-full"
+                type="button"
+                ${count >= 5 ? 'disabled' : ''}
+              >
+                + Tambah Bot AI (Untuk Testing)
+              </button>
+              <button
+                id="btn-start-game"
+                class="btn btn-primary btn-full"
+                type="button"
+                ${canStart ? '' : 'disabled'}
+              >
+                Mulai Permainan Stocklab (${count} Pemain)
+              </button>
+            </div>
+          `
+            : `
+            <p class="muted-text" style="text-align:center; padding: 10px;">
+              Menunggu Host memulai permainan...
+            </p>
+          `
+        }
+      </section>
+    </div>
+  `;
+
+  container.querySelector('#btn-rules-lobby')?.addEventListener('click', handlers.onOpenRules);
+  container.querySelector('#btn-leave-lobby')?.addEventListener('click', handlers.onLeaveRoom);
+  container.querySelector('#btn-copy-code')?.addEventListener('click', () => {
+    copyToClipboard(state.roomCode, 'Kode Room');
+  });
+
+  container.querySelectorAll('.btn-copy-url').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      copyToClipboard(btn.getAttribute('data-url') ?? '', 'Link Room');
+    });
+  });
+
+  container.querySelectorAll('.btn-remove-player').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetId = btn.getAttribute('data-player-id');
+      if (targetId) handlers.onRemovePlayer(targetId);
+    });
+  });
+
+  container.querySelector('#btn-add-bot')?.addEventListener('click', handlers.onAddBot);
+  container.querySelector('#btn-start-game')?.addEventListener('click', handlers.onStartGame);
+}
+
+export function renderRulesModal(container, metadata, activeTab, onChangeTab, onClose) {
+  const tabs = [
+    { id: 'flow', label: 'Alur & Aturan Inti' },
+    { id: 'actions', label: '5 Kartu Aksi' },
+    { id: 'economy', label: 'Kartu Ekonomi & Prioritas' },
+    { id: 'tracks', label: 'Papan Harga Sektor' },
+  ];
+
+  let bodyHtml = '';
+
+  if (activeTab === 'flow') {
+    bodyHtml = `
+      <div class="rules-grid rules-grid-2col">
+        <div class="rule-box">
+          <h4>1. Modal &amp; Utang</h4>
+          <p>Modal awal <strong>15 koin</strong> (rahasia). Utang bisa diambil kapan saja maksimal <strong>5 kali</strong>: dapat +10 koin sekarang, ditagih <strong>13 koin</strong> (bunga 30%) di akhir game.</p>
+        </div>
+        <div class="rule-box">
+          <h4>2. Urutan Tiap Minggu (6 Minggu)</h4>
+          <p><strong>1) Bidding</strong> (min 1 koin, kelipatan 1, bayar ke bank; seri → urutan sebelumnya lebih kecil jalan duluan) → <strong>2) Bursa/Aksi</strong> → <strong>3) Fase Jual</strong> → <strong>4) Fase Ekonomi</strong>.</p>
+        </div>
+        <div class="rule-box">
+          <h4>3. Bursa Kartu Terbuka</h4>
+          <p>Setiap minggu dibuka <strong>2 × jumlah pemain</strong> kartu. Mengambil kartu gratis; pilih <strong>Simpan sebagai Saham</strong> atau <strong>Pakai Kartu Aksi</strong>.</p>
+        </div>
+        <div class="rule-box">
+          <h4>4. Crash, Split &amp; Reksadana</h4>
+          <p><strong>Stock Crash</strong> (melewati bawah papan): semua saham sektor itu ditarik bank, harga kembali ke 5.<br/>
+          <strong>Stock Split</strong> (melewati atas papan): semua saham sektor itu ×2, harga kembali ke 5.<br/>
+          <strong>Reksadana</strong>: ⌊(Kiri + Kanan) / 2⌋.</p>
+        </div>
+      </div>
+    `;
+  } else if (activeTab === 'actions') {
+    const actions = metadata?.actions ?? {};
+    bodyHtml = `
+      <div class="rules-grid">
+        ${Object.entries(actions)
+          .map(
+            ([, info]) => `
+            <div class="rule-box">
+              <h4>${esc(info.title)}</h4>
+              <p>${esc(info.fullDesc)}</p>
+            </div>
+          `
+          )
+          .join('')}
+      </div>
+    `;
+  } else if (activeTab === 'economy') {
+    const recipes = metadata?.economyRecipes ?? [];
+    bodyHtml = `
+      <p class="muted-text" style="margin-bottom: 10px;">
+        <strong>Prioritas Eksekusi:</strong> Restrukturisasi (batalkan semua) → World Oil Regulation (tukar Tambang) → Resesi → Kartu Ungu Prioritas lain → Merah / Hijau / Biru → Stimulus Ekonomi (paling akhir).
+      </p>
+      <div class="rules-grid">
+        ${recipes
+          .map(
+            (r) => `
+            <div class="rule-box">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                <h4>${esc(r.title)}</h4>
+                <span class="tag tag-${r.color === 'merah' ? 'red' : r.color === 'hijau' ? 'emerald' : r.color === 'biru' ? 'blue' : 'purple'}">
+                  ×${r.count}
+                </span>
+              </div>
+              <p>${esc(r.description)}</p>
+            </div>
+          `
+          )
+          .join('')}
+      </div>
+    `;
+  } else if (activeTab === 'tracks') {
+    const sectors = metadata?.sectors ?? {};
+    bodyHtml = `
+      <div class="rules-grid rules-grid-2col">
+        ${Object.values(sectors)
+          .map(
+            (s) => `
+            <div class="rule-box">
+              <h4 style="color:${esc(s.color)}">${esc(s.name)}</h4>
+              <p style="font-family:var(--font-mono); font-weight:700; margin:6px 0;">
+                ${s.track.join(' · ')}
+              </p>
+              <p class="muted-text" style="font-size:0.8rem;">
+                Harga awal: <strong>5</strong>. 1 poin = 1 langkah pada papan di atas.
+              </p>
+            </div>
+          `
+          )
+          .join('')}
+      </div>
+    `;
+  }
+
+  container.innerHTML = `
+    <div class="modal-header">
+      <div>
+        <h2>Panduan Stocklab by Money Lab</h2>
+        <p class="muted-text">Referensi cepat aturan, 5 kartu aksi, dan 36 kartu ekonomi</p>
+      </div>
+      <button id="btn-close-rules" class="btn btn-ghost btn-sm" type="button">Tutup</button>
+    </div>
+
+    <div class="rules-tabs">
+      ${tabs
+        .map(
+          (t) => `
+          <button
+            type="button"
+            class="btn btn-sm ${activeTab === t.id ? 'btn-primary' : 'btn-secondary'} btn-rules-tab"
+            data-tab="${t.id}"
+          >
+            ${esc(t.label)}
+          </button>
+        `
+        )
+        .join('')}
+    </div>
+
+    <div>${bodyHtml}</div>
+  `;
+
+  container.querySelector('#btn-close-rules')?.addEventListener('click', onClose);
+  container.querySelectorAll('.btn-rules-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      onChangeTab(btn.getAttribute('data-tab'));
+    });
+  });
+}

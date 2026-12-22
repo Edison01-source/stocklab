@@ -1,0 +1,15 @@
+{
+  "name": "stocklab-multiplayer",
+  "version": "1.0.0",
+  "description": "Stocklab by Money Lab — Local Cross-Device Multiplayer Board Game (Zero-Dependency Node.js 22+ TypeScript & WebSocket)",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.6.0"
+  },
+  "scripts": {
+    "start": "node src/server/server.ts",
+    "dev": "node --watch src/server/server.ts",
+    "test": "node --test src/tests/*.test.ts"
+  }
+}

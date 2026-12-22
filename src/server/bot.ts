@@ -1,0 +1,223 @@
+import {
+  ASSET_IDS,
+  MAX_DEBTS_PER_PLAYER,
+  SECTOR_CONFIGS,
+  SECTOR_IDS,
+} from '../shared/constants.ts';
+import type {
+  ActionPlayPayload,
+  GameState,
+  PlayerState,
+  SectorId,
+  SellOrderPayload,
+} from '../shared/types.ts';
+import {
+  calculateQuickbuyFee,
+  getAssetPrice,
+  getSectorPrice,
+  getValidAkuisisiTargets,
+  playActionTurn,
+  submitBid,
+  submitSellOrder,
+  takeDebt,
+} from './engine.ts';
+
+function pickRandom<T>(arr: readonly T[]): T {
+  return arr[Math.floor(Math.random() * arr.length)];
+}
+
+export function runBotBid(state: GameState, bot: PlayerState): void {
+  if (state.phase !== 'bidding' || bot.currentBid !== null) return;
+
+  // Pastikan punya minimal 1 koin; ambil utang bila kehabisan koin
+  if (bot.coins < 1 && bot.debts < MAX_DEBTS_PER_PLAYER) {
+    takeDebt(state, bot.id);
+  }
+
+  if (bot.coins < 1) {
+    submitBid(state, bot.id, 0);
+    return;
+  }
+
+  // Strategi bid realistis: 1–4 koin tergantung sisa modal & minggu
+  const maxComfort = Math.min(bot.coins, state.week <= 2 ? 3 : 4);
+  const minBid = 1;
+  const bid =
+    maxComfort <= minBid
+      ? minBid
+      : minBid + Math.floor(Math.random() * (maxComfort - minBid + 1));
+
+  submitBid(state, bot.id, Math.max(1, Math.min(bot.coins, bid)));
+}
+
+export function runBotActionTurn(state: GameState, bot: PlayerState): void {
+  const cards = state.marketCards;
+  if (cards.length === 0) return;
+
+  // 1. Cek Info Bursa jika belum mengintip minggu ini
+  if (!bot.peekedEconomy) {
+    const infoCard = cards.find((c) => c.action === 'info_bursa');
+    if (infoCard && Math.random() < 0.72) {
+      playActionTurn(state, bot.id, {
+        cardId: infoCard.id,
+        mode: 'use_action',
+      });
+      return;
+    }
+  }
+
+  // 2. Cek Akuisisi jika ada target valid yang menguntungkan
+  const akuisisiCard = cards.find((c) => c.action === 'akuisisi');
+  if (akuisisiCard) {
+    const validTargets = getValidAkuisisiTargets(state, bot.id);
+    if (validTargets.length > 0 && Math.random() < 0.75) {
+      validTargets.sort(
+        (a, b) => getSectorPrice(state, b.sector) - getSectorPrice(state, a.sector)
+      );
+      const best = validTargets[0];
+      playActionTurn(state, bot.id, {
+        cardId: akuisisiCard.id,
+        mode: 'use_action',
+        targetPlayerId: best.targetPlayerId,
+        targetSector: best.sector,
+      });
+      return;
+    }
+  }
+
+  // 3. Cek Quickbuy bila masih ada >= 2 kartu lain yang bagus & terjangkau
+  const quickbuyCard = cards.find((c) => c.action === 'quickbuy');
+  if (quickbuyCard && cards.length >= 3 && Math.random() < 0.45) {
+    const others = cards
+      .filter((c) => c.id !== quickbuyCard.id)
+      .sort((a, b) => getAssetPrice(state, b.sector) - getAssetPrice(state, a.sector));
+    const chosen: [typeof others[0], typeof others[1]] = [others[0], others[1]];
+    const fee = calculateQuickbuyFee(bot, chosen);
+    if (bot.coins >= fee) {
+      playActionTurn(state, bot.id, {
+        cardId: quickbuyCard.id,
+        mode: 'use_action',
+        quickbuyCardIds: [chosen[0].id, chosen[1].id],
+      });
+      return;
+    }
+  }
+
+  // 4. Cek Rumor untuk menaikkan sektor yang dimiliki bot
+  const rumorCard = cards.find((c) => c.action === 'rumor');
+  if (rumorCard && Math.random() < 0.5) {
+    const ownedSectors = SECTOR_IDS.filter(
+      (s) =>
+        bot.shares[s] > 0 &&
+        state.sectorTrackIndices[s] + 1 < SECTOR_CONFIGS[s].track.length
+    );
+    if (ownedSectors.length > 0) {
+      ownedSectors.sort((a, b) => bot.shares[b] - bot.shares[a]);
+      playActionTurn(state, bot.id, {
+        cardId: rumorCard.id,
+        mode: 'use_action',
+        targetSector: ownedSectors[0],
+        direction: 1,
+      });
+      return;
+    }
+  }
+
+  // 5. Default: simpan kartu terbaik sebagai saham (hindari Trading Fee mahal kalau bisa)
+  const badPeekedSectors = new Set<SectorId>();
+  const goodPeekedSectors = new Set<SectorId>();
+  if (bot.peekedEconomy) {
+    for (const item of bot.peekedEconomy) {
+      if (item.card.color === 'merah' || item.card.type === 'extra_fee') {
+        badPeekedSectors.add(item.sector);
+      } else if (
+        item.card.color === 'hijau' ||
+        item.card.type === 'dividen' ||
+        item.card.type === 'penerbitan_saham'
+      ) {
+        goodPeekedSectors.add(item.sector);
+      }
+    }
+  }
+
+  const scored = cards.map((card) => {
+    let score = getAssetPrice(state, card.sector);
+    if (card.sector !== 'reksadana' && goodPeekedSectors.has(card.sector)) {
+      score += 4;
+    }
+    if (card.sector !== 'reksadana' && badPeekedSectors.has(card.sector)) {
+      score -= 4;
+    }
+    const fee =
+      card.action === 'trading_fee' ? bot.shares[card.sector] + 1 : 0;
+    score -= fee * 1.5;
+    if (fee > bot.coins && bot.debts >= MAX_DEBTS_PER_PLAYER) {
+      score -= 100;
+    }
+    return { card, fee, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  const pick = scored[0];
+
+  // Jika pick adalah Trading Fee yang terlalu mahal tapi bot punya saham, pakai sebagai aksi jual
+  if (pick.fee > bot.coins) {
+    if (pick.card.action === 'trading_fee') {
+      const sellable = ASSET_IDS.filter((a) => bot.shares[a] > 0);
+      if (sellable.length > 0) {
+        const asset = pickRandom(sellable);
+        const payload: ActionPlayPayload = {
+          cardId: pick.card.id,
+          mode: 'use_action',
+          sellAsset: asset,
+          sellQuantity: bot.shares[asset],
+        };
+        playActionTurn(state, bot.id, payload);
+        return;
+      }
+    }
+    if (bot.debts < MAX_DEBTS_PER_PLAYER) {
+      takeDebt(state, bot.id);
+    }
+  }
+
+  playActionTurn(state, bot.id, {
+    cardId: pick.card.id,
+    mode: 'keep',
+  });
+}
+
+export function runBotSell(state: GameState, bot: PlayerState): void {
+  if (state.phase !== 'sell' || bot.hasConfirmedSell) return;
+
+  const orders: SellOrderPayload = {};
+  const dangerSectors = new Set<SectorId>();
+
+  if (bot.peekedEconomy) {
+    for (const peek of bot.peekedEconomy) {
+      if (peek.card.color === 'merah' || peek.card.type === 'extra_fee') {
+        dangerSectors.add(peek.sector);
+      }
+    }
+  }
+
+  for (const asset of ASSET_IDS) {
+    const owned = bot.shares[asset];
+    if (owned <= 0) continue;
+
+    const price = getAssetPrice(state, asset);
+    const isDanger = asset !== 'reksadana' && dangerSectors.has(asset);
+
+    if (isDanger) {
+      orders[asset] = owned;
+    } else if (price >= 8) {
+      // Ambil untung saat harga tinggi
+      orders[asset] = owned;
+    } else if (price >= 7 && bot.coins < 4 && state.week < state.maxWeeks) {
+      // Jual sebagian buat modal bidding minggu depan
+      orders[asset] = Math.max(1, Math.ceil(owned / 2));
+    }
+  }
+
+  submitSellOrder(state, bot.id, orders);
+}
