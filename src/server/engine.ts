@@ -214,6 +214,11 @@ export function removePlayerFromLobby(
   pushLog(state, `${removed.name} keluar dari room.`, 'neutral');
 }
 
+function dealWeeklyMarketCards(state: GameState): void {
+  const dealCount = Math.min(state.players.length * 2, state.marketDeck.length);
+  state.marketCards = state.marketDeck.splice(0, dealCount);
+}
+
 export function startGame(state: GameState, rng: RngFn = Math.random): void {
   if (state.phase !== 'lobby') {
     throw new Error('Permainan sudah berjalan.');
@@ -264,6 +269,9 @@ export function startGame(state: GameState, rng: RngFn = Math.random): void {
   state.week = 1;
   state.phase = 'bidding';
 
+  // Bagikan kartu bursa terbuka SEBELUM Bidding dimulai
+  dealWeeklyMarketCards(state);
+
   const [leftRek, rightRek] = getReksadanaLinkedSectors(state);
   pushLog(
     state,
@@ -272,7 +280,7 @@ export function startGame(state: GameState, rng: RngFn = Math.random): void {
   );
   pushLog(
     state,
-    `Minggu 1 — Fase Bidding dimulai! Semua pemain memasukkan tawaran rahasia (minimal 1 koin).`,
+    `Minggu 1 — ${state.marketCards.length} kartu bursa dibuka di meja! Fase Bidding dimulai (minimal 1 koin).`,
     'neutral'
   );
 }
@@ -407,9 +415,10 @@ function resolveBiddingPhase(state: GameState): void {
     .join(' · ');
   pushLog(state, `Hasil Bidding Minggu ${state.week}: ${summaryText}`, 'special');
 
-  // Buka bursa: jumlah pemain x 2 kartu
-  const dealCount = Math.min(state.players.length * 2, state.marketDeck.length);
-  state.marketCards = state.marketDeck.splice(0, dealCount);
+  // Kartu bursa sudah dibagikan sebelum Bidding; fallback jika belum ada
+  if (state.marketCards.length === 0) {
+    dealWeeklyMarketCards(state);
+  }
   for (const p of state.players) {
     p.isSkippedThisActionPhase = false;
     p.hasConfirmedSell = false;
@@ -419,7 +428,7 @@ function resolveBiddingPhase(state: GameState): void {
 
   pushLog(
     state,
-    `Fase Bursa dibuka (${state.marketCards.length} kartu di meja). Giliran pertama: ${getPlayerOrThrow(state, state.turnOrder[0]).name}.`,
+    `Fase Bursa dimulai (${state.marketCards.length} kartu di meja). Giliran pertama: ${getPlayerOrThrow(state, state.turnOrder[0]).name}.`,
     'neutral'
   );
 }
@@ -1310,9 +1319,11 @@ export function confirmEconomyContinue(
       p.isSkippedThisActionPhase = false;
       p.peekedEconomy = null;
     }
+    // Bagikan kartu bursa terbuka minggu baru SEBELUM Bidding dimulai
+    dealWeeklyMarketCards(state);
     pushLog(
       state,
-      `Minggu ${state.week} dari ${state.maxWeeks} — Fase Bidding dimulai!`,
+      `Minggu ${state.week} dari ${state.maxWeeks} — ${state.marketCards.length} kartu bursa dibuka di meja! Fase Bidding dimulai.`,
       'neutral'
     );
   }

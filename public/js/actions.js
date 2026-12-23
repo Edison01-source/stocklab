@@ -47,7 +47,7 @@ export function renderPhaseStage(container, state, metadata, uiDraft, handlers) 
     state.phase === 'action' || state.phase === 'sell' ? renderPeekBanner(state) : '';
 
   if (state.phase === 'bidding') {
-    container.innerHTML = renderBiddingHtml(state, uiDraft);
+    container.innerHTML = renderBiddingHtml(state, metadata, uiDraft);
     bindBiddingEvents(container, state, uiDraft, handlers);
     return;
   }
@@ -76,13 +76,44 @@ export function renderPhaseStage(container, state, metadata, uiDraft, handlers) 
   }
 }
 
+function renderMarketCardTile(state, card, actionsMeta, options = {}) {
+  const { interactive = false, footerText = 'Kartu Terbuka di Bursa' } = options;
+  const actionInfo = actionsMeta[card.action] ?? {
+    title: card.action,
+    shortDesc: '',
+  };
+  const price = getAssetPrice(state, card.sector);
+
+  return `
+    <button
+      type="button"
+      class="market-card ${interactive ? 'btn-pick-market-card' : ''}"
+      data-card-id="${esc(card.id)}"
+      ${interactive ? '' : 'disabled'}
+    >
+      <div class="market-card-band" style="background:${ASSET_COLORS[card.sector]}">
+        <span>${esc(ASSET_NAMES[card.sector])}</span>
+        <span style="font-family:var(--font-mono);">Rp ${price}</span>
+      </div>
+      <div class="market-card-body">
+        <div class="market-card-action">${esc(actionInfo.title)}</div>
+        <div class="market-card-desc">${esc(actionInfo.shortDesc)}</div>
+      </div>
+      <div class="market-card-footer">
+        ${esc(footerText)}
+      </div>
+    </button>
+  `;
+}
+
 /* ==================== FASE 1: BIDDING ==================== */
-function renderBiddingHtml(state, uiDraft) {
+function renderBiddingHtml(state, metadata, uiDraft) {
   const me = state.me;
   const minBid = me.canBidZeroEmergency ? 0 : 1;
   const maxBid = me.coins;
   const needsDebt = maxBid < 1 && !me.canBidZeroEmergency;
   const currentVal = Math.max(minBid, Math.min(maxBid, uiDraft.bidAmount));
+  const actionsMeta = metadata?.actions ?? {};
 
   const presets = [1, 2, 3, 4, 5].filter((v) => v >= minBid && v <= maxBid);
 
@@ -92,7 +123,7 @@ function renderBiddingHtml(state, uiDraft) {
         <div>
           <h2>Fase Bidding Rahasia · Minggu ${state.week}</h2>
           <p class="muted-text">
-            Semua tawaran dibayarkan ke bank. Tawaran tertinggi jalan duluan; jika seri, urutan sebelumnya lebih kecil menang.
+            Lihat kartu bursa yang sudah dibuka di bawah sebelum menentukan tawaran. Semua bid dibayarkan ke bank; jika seri, urutan sebelumnya lebih kecil jalan duluan.
           </p>
         </div>
         <span class="tag tag-gold">Minimal Bid: ${minBid} Koin</span>
@@ -168,6 +199,29 @@ function renderBiddingHtml(state, uiDraft) {
             )
             .join('')}
         </div>
+      </div>
+    </div>
+
+    <div class="surface-card stage-card">
+      <div class="stage-header" style="margin-bottom: 12px;">
+        <div>
+          <h3 style="font-size:1.08rem;">Kartu Bursa Terbuka · Minggu ${state.week}</h3>
+          <p class="muted-text" style="font-size:0.84rem;">
+            ${state.marketCards.length} kartu ini akan diperebutkan segera setelah semua pemain selesai Bidding.
+          </p>
+        </div>
+        <span class="tag tag-emerald">${state.marketCards.length} Kartu Terbuka</span>
+      </div>
+
+      <div class="market-cards-grid">
+        ${state.marketCards
+          .map((card) =>
+            renderMarketCardTile(state, card, actionsMeta, {
+              interactive: false,
+              footerText: 'Terbuka · Dipilih setelah Bidding',
+            })
+          )
+          .join('')}
       </div>
     </div>
   `;
@@ -256,33 +310,14 @@ function renderActionStageHtml(state, metadata) {
 
       <div class="market-cards-grid">
         ${state.marketCards
-          .map((card) => {
-            const actionInfo = actionsMeta[card.action] ?? {
-              title: card.action,
-              shortDesc: '',
-            };
-            const price = getAssetPrice(state, card.sector);
-            return `
-              <button
-                type="button"
-                class="market-card btn-pick-market-card"
-                data-card-id="${esc(card.id)}"
-                ${isMyTurn ? '' : 'disabled'}
-              >
-                <div class="market-card-band" style="background:${ASSET_COLORS[card.sector]}">
-                  <span>${esc(ASSET_NAMES[card.sector])}</span>
-                  <span style="font-family:var(--font-mono);">Rp ${price}</span>
-                </div>
-                <div class="market-card-body">
-                  <div class="market-card-action">${esc(actionInfo.title)}</div>
-                  <div class="market-card-desc">${esc(actionInfo.shortDesc)}</div>
-                </div>
-                <div class="market-card-footer">
-                  ${isMyTurn ? 'Pilih: Simpan Saham / Pakai Aksi →' : 'Kartu Terbuka di Bursa'}
-                </div>
-              </button>
-            `;
-          })
+          .map((card) =>
+            renderMarketCardTile(state, card, actionsMeta, {
+              interactive: isMyTurn,
+              footerText: isMyTurn
+                ? 'Pilih: Simpan Saham / Pakai Aksi →'
+                : 'Kartu Terbuka di Bursa',
+            })
+          )
           .join('')}
       </div>
     </div>

@@ -114,9 +114,14 @@ describe('Stocklab Deck & Setup Rules', () => {
 });
 
 describe('Bidding & Secret State Rules', () => {
-  it('enforces minimum bid 1, pays all bids to bank, and tie-breaks by smaller previous order', () => {
+  it('deals open market cards before Bidding, enforces min bid 1, pays bids to bank, and tie-breaks by smaller previous order', () => {
     const { state } = makeStarted3PlayerGame();
     const [firstPrev, secondPrev, thirdPrev] = state.turnOrder;
+
+    // Kartu bursa (3 * 2 = 6) sudah terbuka SEBELUM Bidding dimulai
+    assert.equal(state.phase, 'bidding');
+    assert.equal(state.marketCards.length, 6);
+    const cardIdsBeforeBid = state.marketCards.map((c) => c.id);
 
     // Bid 0 ditolak
     assert.throws(() => submitBid(state, firstPrev, 0), /Minimal bidding adalah 1/);
@@ -127,6 +132,7 @@ describe('Bidding & Secret State Rules', () => {
     const firstPublic = viewForSecond.players.find((p) => p.id === firstPrev)!;
     assert.equal(firstPublic.coins, null, 'Koin lawan wajib null (rahasia)');
     assert.equal(firstPublic.hasSubmittedBid, true);
+    assert.equal(viewForSecond.marketCards.length, 6, 'Client melihat 6 kartu bursa saat Bidding');
 
     // secondPrev dan firstPrev sama-sama bid 3; thirdPrev bid 5
     submitBid(state, secondPrev, 3);
@@ -142,8 +148,11 @@ describe('Bidding & Secret State Rules', () => {
     assert.equal(state.players.find((p) => p.id === firstPrev)!.coins, 12);
     assert.equal(state.players.find((p) => p.id === secondPrev)!.coins, 12);
 
-    // Bursa terbuka = 3 * 2 = 6 kartu
-    assert.equal(state.marketCards.length, 6);
+    // Kartu di meja tetap kartu yang sama (tidak dibagikan ulang)
+    assert.deepEqual(
+      state.marketCards.map((c) => c.id),
+      cardIdsBeforeBid
+    );
   });
 });
 
@@ -504,6 +513,8 @@ describe('Full 6-Week End-to-End Game Simulation', () => {
     for (let week = 1; week <= 6; week++) {
       assert.equal(state.week, week);
       assert.equal(state.phase, 'bidding');
+      assert.equal(state.marketCards.length, 6);
+      const weekCardIds = state.marketCards.map((c) => c.id);
 
       for (const p of state.players) {
         if (p.coins < 1 && p.debts < 5) takeDebt(state, p.id);
@@ -511,6 +522,10 @@ describe('Full 6-Week End-to-End Game Simulation', () => {
       }
 
       assert.equal(state.phase, 'action');
+      assert.deepEqual(
+        state.marketCards.map((c) => c.id),
+        weekCardIds
+      );
       while (state.phase === 'action') {
         const activeId = getActivePlayerId(state)!;
         const active = state.players.find((p) => p.id === activeId)!;

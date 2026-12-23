@@ -194,11 +194,11 @@ export function renderRulesModal(container, metadata, activeTab, onChangeTab, on
         </div>
         <div class="rule-box">
           <h4>2. Urutan Tiap Minggu (6 Minggu)</h4>
-          <p><strong>1) Bidding</strong> (min 1 koin, kelipatan 1, bayar ke bank; seri → urutan sebelumnya lebih kecil jalan duluan) → <strong>2) Bursa/Aksi</strong> → <strong>3) Fase Jual</strong> → <strong>4) Fase Ekonomi</strong>.</p>
+          <p><strong>0) Buka Kartu Bursa</strong> (2 × pemain terbuka di meja) → <strong>1) Bidding</strong> (min 1 koin, bayar ke bank; seri → urutan sebelumnya lebih kecil jalan duluan) → <strong>2) Bursa/Aksi</strong> → <strong>3) Fase Jual</strong> → <strong>4) Fase Ekonomi</strong>.</p>
         </div>
         <div class="rule-box">
           <h4>3. Bursa Kartu Terbuka</h4>
-          <p>Setiap minggu dibuka <strong>2 × jumlah pemain</strong> kartu. Mengambil kartu gratis; pilih <strong>Simpan sebagai Saham</strong> atau <strong>Pakai Kartu Aksi</strong>.</p>
+          <p>Setiap awal minggu dibuka <strong>2 × jumlah pemain</strong> kartu sebelum Bidding agar semua pemain bisa menyusun strategi tawaran. Mengambil kartu gratis; pilih <strong>Simpan sebagai Saham</strong> atau <strong>Pakai Kartu Aksi</strong>.</p>
         </div>
         <div class="rule-box">
           <h4>4. Crash, Split &amp; Reksadana</h4>

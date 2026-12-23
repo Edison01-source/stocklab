@@ -72,7 +72,7 @@ stocklab/
 ## Ringkasan Aturan yang Diimplementasikan
 - **Modal awal**: 15 koin (rahasia).
 - **Pemain & Durasi**: 3–5 pemain, 6 minggu.
-- **Urutan Fase Mingguan**: `Bidding` → `Bursa / Aksi` → `Fase Jual` → `Fase Ekonomi`.
+- **Urutan Fase Mingguan**: `Buka Kartu Bursa (2 × pemain)` → `Bidding` → `Bursa / Aksi` → `Fase Jual` → `Fase Ekonomi`.
 - **Bidding**: kelipatan 1, minimal 1 koin (tidak boleh 0 kecuali darurat koin 0 & utang sudah 5/5), semua bid masuk bank; tie-breaker urutan sebelumnya lebih kecil jalan duluan.
 - **Papan 4 Sektor + Reksadana**:
   - Keuangan `[1, 3, 4, 5, 6, 7, 9]`, Konsumer `[1, 2, 3, 4, 5, 6, 7, 8]`, Agrikultur `[1, 2, 4, 5, 6, 8, 9]`, Tambang `[2, 3, 5, 6, 8, 9]` (harga awal 5; 1 poin = 1 langkah papan).

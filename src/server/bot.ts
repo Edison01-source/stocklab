@@ -39,8 +39,18 @@ export function runBotBid(state: GameState, bot: PlayerState): void {
     return;
   }
 
-  // Strategi bid realistis: 1–4 koin tergantung sisa modal & minggu
-  const maxComfort = Math.min(bot.coins, state.week <= 2 ? 3 : 4);
+  // Evaluasi kartu bursa yang sudah terbuka di meja sebelum bidding
+  const hasHighValueAction = state.marketCards.some(
+    (c) => c.action === 'info_bursa' || c.action === 'quickbuy'
+  );
+  const hasExpensiveShare = state.marketCards.some(
+    (c) => getAssetPrice(state, c.sector) >= 7
+  );
+  const bonusAppetite = (hasHighValueAction ? 1 : 0) + (hasExpensiveShare ? 1 : 0);
+
+  // Strategi bid realistis: 1–5 koin tergantung sisa modal, minggu, dan kartu terbuka
+  const baseMax = state.week <= 2 ? 3 : 4;
+  const maxComfort = Math.min(bot.coins, baseMax + bonusAppetite);
   const minBid = 1;
   const bid =
     maxComfort <= minBid
