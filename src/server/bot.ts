@@ -255,12 +255,12 @@ export function runBotSell(state: GameState, bot: PlayerState): void {
     }
   }
 
-  for (const asset of ASSET_IDS) {
+  for (const asset of SECTOR_IDS) {
     const owned = bot.shares[asset];
     if (owned <= 0) continue;
 
     const price = getAssetPrice(state, asset);
-    const isDanger = asset !== 'reksadana' && dangerSectors.has(asset);
+    const isDanger = dangerSectors.has(asset);
 
     if (isDanger) {
       orders[asset] = owned;

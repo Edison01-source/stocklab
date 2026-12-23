@@ -89,11 +89,23 @@ export interface RoomManagerOptions {
   timerScale?: number;
 }
 
+export interface TournamentRoomSnapshot {
+  exists: boolean;
+  phase?: GamePhase;
+  week?: number;
+  maxWeeks?: number;
+  playerCount?: number;
+  connectedCount?: number;
+  playerNames?: string[];
+  finalStandings?: GameState['finalStandings'];
+}
+
 const BOT_NAMES = ['Bot Ardi', 'Bot Citra', 'Bot Dimas', 'Bot Nadia', 'Bot Reza'];
 
 export class RoomManager {
   private rooms = new Map<string, RoomRecord>();
   private sessions = new Map<string, ClientSession>(); // client.id -> session
+  private roomChangeListeners: Array<(roomCode: string) => void> = [];
   private cleanupTimer: NodeJS.Timeout;
   private readonly timerScale: number;
   public readonly judgeKey: string;
@@ -123,6 +135,133 @@ export class RoomManager {
       }
     }, 10 * 60 * 1000);
     this.cleanupTimer.unref();
+  }
+
+  public onRoomChange(listener: (roomCode: string) => void): void {
+    this.roomChangeListeners.push(listener);
+  }
+
+  private emitRoomChange(roomCode: string): void {
+    for (const listener of this.roomChangeListeners) {
+      try {
+        listener(roomCode);
+      } catch (err) {
+        console.error('[RoomChange Listener Error]', err);
+      }
+    }
+  }
+
+  public createManagedRoom(options: {
+    hostName: string;
+    timerConfig?: Partial<TimerConfig>;
+  }): { roomCode: string; hostId: string; reconnectToken: string } {
+    const code = this.generateRoomCode();
+    const { state, hostAccount } = createInitialGameState(
+      code,
+      options.hostName || 'Panitia Turnamen',
+      {
+        hostOnly: true,
+        timerConfig: options.timerConfig,
+      }
+    );
+
+    const room: RoomRecord = {
+      state,
+      clients: new Map(),
+      hostOnlyAccount: {
+        id: hostAccount.id,
+        name: hostAccount.name,
+        reconnectToken: hostAccount.reconnectToken,
+        client: null,
+      },
+      spectators: new Map(),
+      botTimer: null,
+      phaseTimer: null,
+      lastActivityAt: Date.now(),
+    };
+    this.rooms.set(code, room);
+    this.emitRoomChange(code);
+
+    return {
+      roomCode: code,
+      hostId: hostAccount.id,
+      reconnectToken: hostAccount.reconnectToken,
+    };
+  }
+
+  public fillRoomWithBots(
+    rawRoomCode: string,
+    preferredNames: string[] = []
+  ): { added: number; playerCount: number } {
+    const code = rawRoomCode.trim().toUpperCase();
+    const room = this.rooms.get(code);
+    if (!room) {
+      throw new Error(`Room "${code}" tidak ditemukan.`);
+    }
+    if (room.state.phase !== 'lobby') {
+      throw new Error('Hanya dapat menambah Bot saat room berada di Lobby.');
+    }
+
+    const existingLower = new Set(
+      room.state.players.map((p) => p.name.trim().toLowerCase())
+    );
+    const targetCount =
+      preferredNames.length >= 3 && preferredNames.length <= 5
+        ? preferredNames.length
+        : Math.max(3, Math.min(5, preferredNames.length || 3));
+
+    let added = 0;
+    for (const rawName of preferredNames) {
+      if (room.state.players.length >= targetCount) break;
+      const clean = rawName.trim().slice(0, 20);
+      if (!clean || existingLower.has(clean.toLowerCase())) continue;
+      addPlayerToLobby(room.state, clean, true);
+      existingLower.add(clean.toLowerCase());
+      added++;
+    }
+
+    while (room.state.players.length < targetCount && room.state.players.length < 5) {
+      const fallback =
+        BOT_NAMES.find((n) => !existingLower.has(n.toLowerCase())) ??
+        `Bot ${room.state.players.length + 1}`;
+      addPlayerToLobby(room.state, fallback, true);
+      existingLower.add(fallback.toLowerCase());
+      added++;
+    }
+
+    room.lastActivityAt = Date.now();
+    this.broadcastRoomState(room);
+    return { added, playerCount: room.state.players.length };
+  }
+
+  public startRoomBySystem(rawRoomCode: string): void {
+    const code = rawRoomCode.trim().toUpperCase();
+    const room = this.rooms.get(code);
+    if (!room) {
+      throw new Error(`Room "${code}" tidak ditemukan.`);
+    }
+    startGame(room.state);
+    room.lastActivityAt = Date.now();
+    this.afterGameStateChanged(room);
+  }
+
+  public getTournamentRoomSnapshot(rawRoomCode: string): TournamentRoomSnapshot {
+    const code = rawRoomCode.trim().toUpperCase();
+    const room = this.rooms.get(code);
+    if (!room) return { exists: false };
+    const connectedCount = room.state.players.filter(
+      (p) => p.isBot || p.connected
+    ).length;
+    return {
+      exists: true,
+      phase: room.state.phase,
+      week: room.state.week,
+      maxWeeks: room.state.maxWeeks,
+      playerCount: room.state.players.length,
+      connectedCount,
+      playerNames: room.state.players.map((p) => p.name),
+      finalStandings: room.state.finalStandings.map((s) => ({ ...s })),
+    };
   }
 
   public verifyJudgeKey(candidate: string): boolean {
@@ -1144,6 +1283,8 @@ export class RoomManager {
         }
       }
     }
+
+    this.emitRoomChange(room.state.roomCode);
   }
 
   private scheduleBots(room: RoomRecord): void {

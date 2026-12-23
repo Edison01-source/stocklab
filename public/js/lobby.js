@@ -395,7 +395,7 @@ export function renderRulesModal(container, metadata, activeTab, onChangeTab, on
           <h4>4. Crash, Split &amp; Reksadana</h4>
           <p><strong>Stock Crash</strong> (melewati bawah papan): semua saham sektor itu ditarik bank tanpa kompensasi, harga kembali ke 5.<br/>
           <strong>Stock Split</strong> (melewati atas papan): semua saham sektor itu ×2, harga kembali ke 5.<br/>
-          <strong>Reksadana</strong>: ⌊(Kiri + Kanan) / 2⌋.</p>
+          <strong>Reksadana</strong>: ⌊(Kiri + Kanan) / 2⌋ — tidak dapat dijual saat Fase Jual dan cair otomatis di akhir permainan.</p>
         </div>
       </div>
     `;

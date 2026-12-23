@@ -784,3 +784,46 @@ describe('Phase Timer Config & Auto-Timeout Rules', () => {
   });
 });
 
+describe('Reksadana Fase Jual Restriction & Auto-Liquidation', () => {
+  it('blocks selling Reksadana during Fase Jual while still allowing sector sales and auto-liquidating Reksadana at game_over', () => {
+    const { state } = makeStarted3PlayerGame(33);
+    for (const p of state.players) {
+      submitBid(state, p.id, 1);
+    }
+    state.phase = 'sell';
+    const [p1, p2, p3] = state.players;
+    p1.shares.reksadana = 2;
+    p1.shares.keuangan = 1;
+    const coinsBefore = p1.coins;
+
+    // Mencoba menjual Reksadana saat Fase Jual -> wajib ditolak!
+    assert.throws(
+      () => submitSellOrder(state, p1.id, { reksadana: 1 }),
+      /Reksadana tidak dapat dijual saat Fase Jual/
+    );
+    assert.equal(p1.shares.reksadana, 2, 'Reksadana tetap utuh');
+
+    // Menjual saham sektor biasa (keuangan) tetap berhasil
+    submitSellOrder(state, p1.id, { keuangan: 1 });
+    assert.equal(p1.shares.keuangan, 0);
+    assert.equal(p1.shares.reksadana, 2);
+    assert.equal(p1.coins, coinsBefore + getSectorPrice(state, 'keuangan'));
+
+    // Selesaikan Minggu 6 -> Reksadana otomatis dicairkan pada finalStandings
+    state.week = state.maxWeeks;
+    submitSellOrder(state, p2.id, {});
+    submitSellOrder(state, p3.id, {});
+    assert.equal(state.phase, 'economy');
+    confirmEconomyContinue(state, state.hostId, true);
+    assert.equal(state.phase, 'game_over');
+
+    const standing1 = state.finalStandings.find((s) => s.playerId === p1.id)!;
+    const rekBreakdown = standing1.sharesBreakdown.find((b) => b.asset === 'reksadana');
+    assert.ok(rekBreakdown, 'Reksadana wajib tercatat dalam likuidasi otomatis akhir permainan');
+    assert.equal(rekBreakdown.count, 2);
+    assert.equal(rekBreakdown.unitPrice, getReksadanaPrice(state));
+    assert.equal(rekBreakdown.subtotal, 2 * getReksadanaPrice(state));
+  });
+});
+
+

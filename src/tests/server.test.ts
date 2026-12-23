@@ -574,6 +574,216 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
       await app.close();
     }
   });
+
+  it('manages multi-table Tournament Bracket Maker (12 players -> 3 tables -> wildcard + table winners -> Grand Final with live rooms)', async () => {
+    const app = createStocklabServer(0, 'PANITIA1', { timerScale: 0.01 });
+    await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const port = (app.server.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      // Verifikasi halaman /turnamen bisa diakses
+      const pageRes = await fetch(`${baseUrl}/turnamen`);
+      assert.equal(pageRes.status, 200);
+
+      // Verifikasi struktur bracket seimbang 3–5 pemain/meja untuk berbagai jumlah peserta (3..48)
+      const { planTournamentStructure } = await import('../server/tournamentManager.ts');
+      for (const n of [3, 5, 6, 7, 9, 12, 15, 16, 20, 24, 30, 48]) {
+        const plan = planTournamentStructure(n, 4, 4);
+        assert.ok(plan.length >= 1);
+        assert.equal(plan[plan.length - 1].isFinal, true);
+        assert.equal(plan[plan.length - 1].tableSizes.length, 1);
+        for (const r of plan) {
+          for (const sz of r.tableSizes) {
+            assert.ok(sz >= 3 && sz <= 5, `Ukuran meja (${sz}) harus 3–5 untuk N=${n}`);
+          }
+        }
+      }
+
+      // Tanpa judgeKey -> buat turnamen wajib ditolak (401)
+      const unauth = await fetch(`${baseUrl}/api/tournaments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Illegal', participants: ['A', 'B', 'C'] }),
+      });
+      assert.equal(unauth.status, 401);
+
+      // Buat turnamen 12 peserta (3 meja × 4 -> Grand Final 4 pemain: 3 juara meja + 1 wildcard!)
+      const participants = Array.from({ length: 12 }, (_, i) => `Peserta${i + 1}`);
+      const createRes = await fetch(`${baseUrl}/api/tournaments`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-judge-key': 'PANITIA1',
+        },
+        body: JSON.stringify({
+          name: 'Stocklab Cup 2026',
+          participants,
+          preferredTableSize: 4,
+          finalTableSize: 4,
+          timerConfig: { preset: 'blitz' },
+          shuffleParticipants: false,
+        }),
+      });
+      assert.equal(createRes.status, 201);
+      const { tournament: t0 } = (await createRes.json()) as {
+        tournament: {
+          code: string;
+          rounds: Array<{
+            roundIndex: number;
+            name: string;
+            targetAdvancers: number;
+            wildcardsCount: number;
+            tables: Array<{ id: string; assignedPlayers: string[]; roomCode: string | null }>;
+          }>;
+        };
+      };
+      assert.equal(t0.rounds.length, 2);
+      assert.equal(t0.rounds[0].name, 'Babak Penyisihan');
+      assert.equal(t0.rounds[0].tables.length, 3);
+      assert.equal(t0.rounds[0].targetAdvancers, 4);
+      assert.equal(t0.rounds[0].wildcardsCount, 1);
+      assert.equal(t0.rounds[1].name, 'Grand Final');
+
+      // Spawn seluruh 3 room Babak Penyisihan serentak!
+      const spawnRes = await fetch(
+        `${baseUrl}/api/tournaments/${t0.code}/rounds/0/spawn-rooms`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-judge-key': 'PANITIA1' },
+          body: '{}',
+        }
+      );
+      assert.equal(spawnRes.status, 200);
+      const { tournament: tSpawned } = (await spawnRes.json()) as {
+        tournament: {
+          rounds: Array<{ tables: Array<{ id: string; roomCode: string | null; status: string }> }>;
+        };
+      };
+      for (const tbl of tSpawned.rounds[0].tables) {
+        assert.ok(tbl.roomCode && tbl.roomCode.length === 4, 'Setiap meja punya kode room nyata');
+        assert.equal(tbl.status, 'lobby');
+      }
+
+      // Isi Bot di Meja 1 & mulai untuk membuktikan integrasi room live nyata
+      const fillRes = await fetch(
+        `${baseUrl}/api/tournaments/${t0.code}/tables/r0_t1/fill-bots`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-judge-key': 'PANITIA1' },
+          body: '{}',
+        }
+      );
+      assert.equal(fillRes.status, 200);
+      const startAllRes = await fetch(
+        `${baseUrl}/api/tournaments/${t0.code}/rounds/0/start-all`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-judge-key': 'PANITIA1' },
+          body: '{}',
+        }
+      );
+      const startAllJson = (await startAllRes.json()) as { startedCount: number };
+      assert.equal(startAllJson.startedCount, 1, 'Meja 1 siap dimulai, Meja 2-3 masih menunggu');
+
+      // Catat hasil akhir seluruh 3 meja Babak Penyisihan (Meja 2 runner-up skor 42 harus jadi Wildcard!)
+      const manualResults = [
+        {
+          tableId: 'r0_t1',
+          entries: [
+            { playerName: 'Peserta1', score: 45 },
+            { playerName: 'Peserta2', score: 30 },
+            { playerName: 'Peserta3', score: 20 },
+            { playerName: 'Peserta4', score: 15 },
+          ],
+        },
+        {
+          tableId: 'r0_t2',
+          entries: [
+            { playerName: 'Peserta5', score: 50 },
+            { playerName: 'Peserta6', score: 42 }, // Wildcard tertinggi!
+            { playerName: 'Peserta7', score: 18 },
+            { playerName: 'Peserta8', score: 12 },
+          ],
+        },
+        {
+          tableId: 'r0_t3',
+          entries: [
+            { playerName: 'Peserta9', score: 40 },
+            { playerName: 'Peserta10', score: 31 },
+            { playerName: 'Peserta11', score: 22 },
+            { playerName: 'Peserta12', score: 10 },
+          ],
+        },
+      ];
+      for (const mr of manualResults) {
+        const res = await fetch(
+          `${baseUrl}/api/tournaments/${t0.code}/tables/${mr.tableId}/result`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-judge-key': 'PANITIA1' },
+            body: JSON.stringify({ entries: mr.entries }),
+          }
+        );
+        assert.equal(res.status, 200);
+      }
+
+      // Advance ke Grand Final -> wajib meloloskan Peserta1, Peserta5, Peserta9 + Wildcard Peserta6!
+      const advRes = await fetch(
+        `${baseUrl}/api/tournaments/${t0.code}/rounds/0/advance`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-judge-key': 'PANITIA1' },
+          body: '{}',
+        }
+      );
+      assert.equal(advRes.status, 200);
+      const { tournament: tFinalReady } = (await advRes.json()) as {
+        tournament: {
+          currentRoundIndex: number;
+          rounds: Array<{ tables: Array<{ id: string; assignedPlayers: string[] }> }>;
+        };
+      };
+      assert.equal(tFinalReady.currentRoundIndex, 1);
+      const finalists = [...tFinalReady.rounds[1].tables[0].assignedPlayers].sort();
+      assert.deepEqual(finalists, ['Peserta1', 'Peserta5', 'Peserta6', 'Peserta9']);
+
+      // Catat hasil Grand Final -> turnamen selesai dengan Podium 1-3!
+      const finalRes = await fetch(
+        `${baseUrl}/api/tournaments/${t0.code}/tables/r1_t1/result`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-judge-key': 'PANITIA1' },
+          body: JSON.stringify({
+            entries: [
+              { playerName: 'Peserta6', score: 62 },
+              { playerName: 'Peserta5', score: 54 },
+              { playerName: 'Peserta1', score: 47 },
+              { playerName: 'Peserta9', score: 33 },
+            ],
+          }),
+        }
+      );
+      assert.equal(finalRes.status, 200);
+      const { tournament: tDone } = (await finalRes.json()) as {
+        tournament: {
+          status: string;
+          champion: { playerName: string; score: number };
+          podium: Array<{ rank: number; playerName: string }>;
+        };
+      };
+      assert.equal(tDone.status, 'completed');
+      assert.equal(tDone.champion.playerName, 'Peserta6');
+      assert.equal(tDone.podium.length, 3);
+      assert.deepEqual(
+        tDone.podium.map((p) => p.playerName),
+        ['Peserta6', 'Peserta5', 'Peserta1']
+      );
+    } finally {
+      await app.close();
+    }
+  });
 });
+
 
 

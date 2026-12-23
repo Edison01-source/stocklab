@@ -369,3 +369,74 @@ export interface RoomListItem {
   playerNames: string[];
   lastActivityAt: number;
 }
+
+export type TournamentStatus = 'setup' | 'running' | 'completed';
+export type TournamentTableStatus = 'pending' | 'lobby' | 'playing' | 'finished';
+
+export interface TournamentStandingEntry {
+  rank: number;
+  playerName: string;
+  score: number;
+  cashCoins?: number;
+  portfolioValue?: number;
+  debts?: number;
+  qualified: boolean;
+  qualificationReason?: 'table_winner' | 'top_cut' | 'wildcard' | 'champion';
+}
+
+export interface TournamentTable {
+  id: string;
+  roundIndex: number;
+  tableNumber: number;
+  label: string;
+  assignedPlayers: string[];
+  roomCode: string | null;
+  status: TournamentTableStatus;
+  livePhase: GamePhase | null;
+  liveWeek: number;
+  liveMaxWeeks: number;
+  livePlayerCount: number;
+  liveConnectedCount: number;
+  qualifiersCount: number;
+  results: TournamentStandingEntry[];
+  isManualResult: boolean;
+}
+
+export interface TournamentRound {
+  roundIndex: number;
+  name: string;
+  isFinal: boolean;
+  targetAdvancers: number;
+  wildcardsCount: number;
+  tables: TournamentTable[];
+  completed: boolean;
+}
+
+export interface TournamentView {
+  code: string;
+  name: string;
+  status: TournamentStatus;
+  createdAt: number;
+  updatedAt: number;
+  preferredTableSize: 3 | 4 | 5;
+  finalTableSize: 3 | 4 | 5;
+  timerConfig: TimerConfig;
+  participants: string[];
+  currentRoundIndex: number;
+  rounds: TournamentRound[];
+  champion: TournamentStandingEntry | null;
+  podium: TournamentStandingEntry[];
+}
+
+export interface TournamentListItem {
+  code: string;
+  name: string;
+  status: TournamentStatus;
+  participantCount: number;
+  currentRoundName: string;
+  totalTablesInCurrentRound: number;
+  finishedTablesInCurrentRound: number;
+  championName: string | null;
+  updatedAt: number;
+}
+

@@ -1079,9 +1079,15 @@ export function submitSellOrder(
     throw new Error('Kamu sudah menyelesaikan Fase Jual minggu ini.');
   }
 
-  // Validasi semua order dulu sebelum mutasi
-  const normalized: Array<{ asset: AssetId; qty: number; price: number }> = [];
-  for (const asset of ASSET_IDS) {
+  if ((orders.reksadana ?? 0) > 0) {
+    throw new Error(
+      'Reksadana tidak dapat dijual saat Fase Jual — Reksadana akan terjual otomatis di akhir permainan.'
+    );
+  }
+
+  // Validasi semua order dulu sebelum mutasi (hanya 4 sektor saham; Reksadana cair otomatis di akhir game)
+  const normalized: Array<{ asset: SectorId; qty: number; price: number }> = [];
+  for (const asset of SECTOR_IDS) {
     const rawQty = orders[asset] ?? 0;
     if (!Number.isInteger(rawQty) || rawQty < 0) {
       throw new Error(`Jumlah jual ${getAssetDisplayName(asset)} tidak valid.`);

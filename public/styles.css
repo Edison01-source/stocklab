@@ -1944,6 +1944,165 @@ select:focus {
   margin-top: 8px;
 }
 
+/* ================= TOURNAMENT BRACKET MAKER ================= */
+.tourney-textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-elevated);
+  font-family: var(--font-body);
+  font-size: 0.88rem;
+  color: var(--ink-primary);
+  resize: vertical;
+}
+
+.tourney-textarea:focus {
+  outline: none;
+  border-color: var(--emerald);
+  box-shadow: 0 0 0 3px rgba(15, 92, 70, 0.14);
+}
+
+.tourney-config-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.tourney-preview-box {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--emerald-soft);
+  border: 1px solid #a9d5c4;
+  color: var(--emerald-dark);
+}
+
+.bracket-board {
+  display: flex;
+  gap: 18px;
+  overflow-x: auto;
+  padding-bottom: 12px;
+  align-items: flex-start;
+}
+
+.bracket-round-col {
+  flex: 1 0 310px;
+  min-width: 300px;
+  max-width: 440px;
+  background: rgba(252, 250, 245, 0.72);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 14px;
+}
+
+.bracket-round-col.is-current-round {
+  border-color: var(--emerald);
+  background: rgba(236, 247, 242, 0.45);
+}
+
+.bracket-round-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.bracket-tables-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bracket-table-card {
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bracket-table-card.is-finished {
+  border-color: #b79fd6;
+}
+
+.bracket-table-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bracket-room-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  border: 1px solid var(--border-subtle);
+}
+
+.bracket-roster {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.bracket-slot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.84rem;
+}
+
+.bracket-slot.is-qualified {
+  background: var(--emerald-soft);
+  border-color: #96ccb8;
+}
+
+.bracket-slot.is-final-rank-1 {
+  background: linear-gradient(90deg, #fcf1ce 0%, #fef9e8 100%);
+  border-color: #d9a73b;
+}
+
+.bracket-slot.is-final-rank-2 {
+  background: linear-gradient(90deg, #e8eef5 0%, #f5f8fb 100%);
+  border-color: #94a3b8;
+}
+
+.bracket-slot.is-final-rank-3 {
+  background: linear-gradient(90deg, #f6e4d6 0%, #fcf4ee 100%);
+  border-color: #c97f4c;
+}
+
+.bracket-slot.is-placeholder {
+  background: var(--surface-muted);
+  border-style: dashed;
+}
+
+.bracket-table-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+@media (max-width: 720px) {
+  .tourney-config-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* ================= RESPONSIVE ================= */
 @media (max-width: 1024px) {
   .workspace-grid {

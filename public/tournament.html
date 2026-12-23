@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Stocklab — Mode Turnamen &amp; Bracket Maker</title>
+  <meta
+    name="description"
+    content="Mode Turnamen & Bracket Maker multi-meja Stocklab by Money Lab untuk mengelola banyak meja sekaligus dari Penyisihan hingga Grand Final."
+  />
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230F5C46'/%3E%3Ctext x='32' y='42' text-anchor='middle' font-family='sans-serif' font-weight='700' font-size='28' fill='%23F6E7C1'%3ESL%3C/text%3E%3C/svg%3E"
+  />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="tournament-app" class="app-shell">
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <!-- Directory & Bracket Maker Home -->
+    <section id="view-tournament-home" class="entry-view">
+      <header class="entry-header">
+        <div class="brand-lockup">
+          <div class="brand-emblem" aria-hidden="true">SL</div>
+          <div>
+            <h1 class="brand-title">STOCKLAB · MODE TURNAMEN</h1>
+            <p class="brand-subtitle">Bracket Maker Multi-Meja · Kelola Banyak Meja Sekaligus (3–5 Pemain/Meja)</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button id="btn-tourney-rules" class="btn btn-ghost btn-sm" type="button">
+            Panduan Aturan
+          </button>
+          <a href="/spectator" class="btn btn-secondary btn-sm">Penonton / Juri</a>
+          <a href="/" class="btn btn-secondary btn-sm">← Halaman Pemain</a>
+        </div>
+      </header>
+
+      <div class="entry-grid">
+        <!-- Left: Active & Finished Tournaments -->
+        <section class="surface-card lobby-card">
+          <div class="panel-title-row">
+            <div>
+              <h2>Daftar Turnamen Aktif</h2>
+              <p class="muted-text" style="font-size:0.84rem;">
+                Peserta &amp; layar proyektor dapat membuka bracket untuk melihat pembagian meja, kode room, dan hasil lolos secara live.
+              </p>
+            </div>
+            <button id="btn-refresh-tournaments" class="btn btn-ghost btn-sm" type="button">
+              Muat Ulang
+            </button>
+          </div>
+
+          <div id="tournaments-list" class="roster-list">
+            <p class="muted-text">Memuat daftar turnamen...</p>
+          </div>
+
+          <div class="divider-row"><span>buka dengan kode turnamen</span></div>
+
+          <div class="join-row">
+            <input
+              id="input-tourney-code"
+              type="text"
+              maxlength="8"
+              placeholder="KODE (mis. TAB12)"
+              class="mono-input uppercase-input"
+            />
+            <button id="btn-open-tourney-code" class="btn btn-secondary" type="button">
+              Buka Bracket
+            </button>
+          </div>
+        </section>
+
+        <!-- Right: Judge Verification & Bracket Maker Form -->
+        <section class="surface-card entry-panel">
+          <h3>Panel Panitia &amp; Bracket Maker</h3>
+
+          <div id="tourney-role-box" class="modal-section" style="margin-bottom:0;"></div>
+
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="input-tourney-judge-key">Kode Akses Juri / Panitia (dari terminal server)</label>
+            <div class="join-row">
+              <input
+                id="input-tourney-judge-key"
+                type="text"
+                maxlength="24"
+                placeholder="Contoh: A1B2C3"
+                class="mono-input uppercase-input"
+              />
+              <button id="btn-verify-tourney-judge" class="btn btn-gold" type="button">
+                Verifikasi
+              </button>
+            </div>
+            <button
+              id="btn-clear-tourney-judge"
+              class="btn btn-ghost btn-sm hidden"
+              style="margin-top:6px;"
+              type="button"
+            >
+              Keluar dari Mode Panitia (Kembali ke Publik)
+            </button>
+          </div>
+
+          <div id="bracket-maker-form" class="hidden" style="display:flex; flex-direction:column; gap:12px;">
+            <div class="divider-row"><span>buat turnamen baru</span></div>
+
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="input-tourney-name">Nama Turnamen</label>
+              <input
+                id="input-tourney-name"
+                type="text"
+                maxlength="60"
+                placeholder="Contoh: Stocklab Campus Cup 2026"
+                value="Stocklab Championship"
+              />
+            </div>
+
+            <div class="form-group" style="margin-bottom:0;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px; flex-wrap:wrap;">
+                <label for="input-tourney-players" style="margin:0;">Daftar Peserta (1 baris = 1 nama)</label>
+                <div style="display:flex; gap:4px; flex-wrap:wrap;">
+                  <button type="button" class="btn btn-ghost btn-sm btn-fill-sample" data-count="9" style="min-height:26px; padding:2px 8px; font-size:0.74rem;">9 Org</button>
+                  <button type="button" class="btn btn-ghost btn-sm btn-fill-sample" data-count="12" style="min-height:26px; padding:2px 8px; font-size:0.74rem;">12 Org</button>
+                  <button type="button" class="btn btn-ghost btn-sm btn-fill-sample" data-count="16" style="min-height:26px; padding:2px 8px; font-size:0.74rem;">16 Org</button>
+                  <button type="button" class="btn btn-ghost btn-sm btn-fill-sample" data-count="24" style="min-height:26px; padding:2px 8px; font-size:0.74rem;">24 Org</button>
+                </div>
+              </div>
+              <textarea
+                id="input-tourney-players"
+                rows="6"
+                class="tourney-textarea"
+                placeholder="Masukkan minimal 3 nama peserta (1 nama per baris)..."
+              ></textarea>
+            </div>
+
+            <div class="tourney-config-grid">
+              <div class="form-group" style="margin-bottom:0;">
+                <label for="select-table-size">Pemain / Meja</label>
+                <select id="select-table-size">
+                  <option value="3">3 Pemain / Meja</option>
+                  <option value="4" selected>4 Pemain / Meja</option>
+                  <option value="5">5 Pemain / Meja</option>
+                </select>
+              </div>
+              <div class="form-group" style="margin-bottom:0;">
+                <label for="select-final-size">Pemain Grand Final</label>
+                <select id="select-final-size">
+                  <option value="3">3 Finalis</option>
+                  <option value="4" selected>4 Finalis</option>
+                  <option value="5">5 Finalis</option>
+                </select>
+              </div>
+              <div class="form-group" style="margin-bottom:0;">
+                <label for="select-tourney-timer">Preset Timer Meja</label>
+                <select id="select-tourney-timer">
+                  <option value="standard" selected>Standar (15/15/12/20 dtk)</option>
+                  <option value="blitz">Blitz (5/7/5/20 dtk)</option>
+                  <option value="relaxed">Santai (25/25/20/25 dtk)</option>
+                  <option value="off">Tanpa Timer</option>
+                </select>
+              </div>
+            </div>
+
+            <label style="display:flex; align-items:center; gap:8px; font-size:0.84rem; cursor:pointer;">
+              <input id="chk-shuffle-players" type="checkbox" checked style="width:auto; min-height:auto;" />
+              <span>Acak penempatan peserta ke meja (Shuffle)</span>
+            </label>
+
+            <div id="bracket-preview-box" class="tourney-preview-box">
+              Masukkan minimal 3 peserta untuk melihat pratinjau pembagian meja &amp; babak.
+            </div>
+
+            <button id="btn-create-tournament" class="btn btn-primary btn-full" type="button">
+              Buat Bracket Turnamen
+            </button>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- Live Tournament Bracket View -->
+    <section id="view-tournament-bracket" class="game-view hidden">
+      <header id="tourney-topbar" class="game-topbar"></header>
+      <main id="tourney-bracket-main" class="tabletop-main"></main>
+    </section>
+
+    <!-- Manual Score Input Modal -->
+    <div id="manual-result-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div id="manual-result-content" class="modal-dialog"></div>
+    </div>
+
+    <!-- Rules Modal -->
+    <div id="rules-modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div id="rules-modal-content" class="modal-dialog modal-wide"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/js/tournament.js"></script>
+</body>
+</html>

@@ -1029,13 +1029,34 @@ export function renderCardDecisionModal(container, state, metadata, card, modalS
 function renderSellStageHtml(state, uiDraft) {
   const me = state.me;
   const myPlayer = state.players.find((p) => p.id === me.id);
-  const ownedAssets = ASSET_IDS.filter((a) => (myPlayer.shares[a] ?? 0) > 0);
+  const sellableSectors = SECTOR_IDS.filter((s) => (myPlayer.shares[s] ?? 0) > 0);
+  const reksadanaOwned = myPlayer.shares.reksadana ?? 0;
+  const reksadanaPrice = getAssetPrice(state, 'reksadana');
 
   let totalRevenue = 0;
-  for (const a of ownedAssets) {
-    const q = Math.min(myPlayer.shares[a], uiDraft.sellOrders[a] ?? 0);
-    totalRevenue += q * getAssetPrice(state, a);
+  for (const s of sellableSectors) {
+    const q = Math.min(myPlayer.shares[s], uiDraft.sellOrders[s] ?? 0);
+    totalRevenue += q * getAssetPrice(state, s);
   }
+
+  const reksadanaLockedRow =
+    reksadanaOwned > 0
+      ? `
+        <div class="sell-row" style="background:var(--surface-muted); opacity:0.92;">
+          <div>
+            <span class="share-chip" style="background:${ASSET_COLORS.reksadana}">
+              ${esc(ASSET_NAMES.reksadana)}
+            </span>
+            <span style="margin-left:8px; font-weight:600;">
+              Punya ${reksadanaOwned} lbr · Harga saat ini ${reksadanaPrice} koin/lbr
+            </span>
+          </div>
+          <span class="tag tag-gold" title="Reksadana otomatis dicairkan pada harga penutupan akhir permainan">
+            Tidak dapat dijual · Cair otomatis di akhir game
+          </span>
+        </div>
+      `
+      : '';
 
   return `
     <div class="surface-card stage-card">
@@ -1043,7 +1064,7 @@ function renderSellStageHtml(state, uiDraft) {
         <div>
           <h2>Fase Jual · Minggu ${state.week} (Sebelum Kartu Ekonomi)</h2>
           <p class="muted-text">
-            Jual saham yang ingin kamu cairkan pada harga saat ini sebelum 4 kartu Ekonomi dibuka.
+            Jual saham sektor yang ingin kamu cairkan pada harga saat ini sebelum 4 kartu Ekonomi dibuka. Reksadana tidak dapat dijual di Fase Jual dan cair otomatis di akhir permainan.
           </p>
         </div>
         <span class="tag tag-gold">Simultan</span>
@@ -1057,11 +1078,16 @@ function renderSellStageHtml(state, uiDraft) {
             <span>Menunggu pemain lain selesai...</span>
           </div>
         `
-          : ownedAssets.length === 0
+          : sellableSectors.length === 0
           ? `
+          ${reksadanaLockedRow ? `<div class="sell-list" style="margin-bottom:12px;">${reksadanaLockedRow}</div>` : ''}
           <div class="modal-section">
             <p class="muted-text" style="margin-bottom:12px;">
-              Kamu belum memiliki saham untuk dijual minggu ini.
+              ${
+                reksadanaOwned > 0
+                  ? 'Kamu hanya memiliki Reksadana (tidak dapat dijual di Fase Jual; cair otomatis di akhir permainan).'
+                  : 'Kamu belum memiliki saham sektor untuk dijual minggu ini.'
+              }
             </p>
             <button id="btn-confirm-sell" class="btn btn-primary" type="button">
               Lanjut ke Fase Ekonomi
@@ -1070,7 +1096,7 @@ function renderSellStageHtml(state, uiDraft) {
         `
           : `
           <div class="sell-list">
-            ${ownedAssets
+            ${sellableSectors
               .map((asset) => {
                 const maxQty = myPlayer.shares[asset];
                 const qty = Math.min(maxQty, uiDraft.sellOrders[asset] ?? 0);
@@ -1099,6 +1125,7 @@ function renderSellStageHtml(state, uiDraft) {
                 `;
               })
               .join('')}
+            ${reksadanaLockedRow}
           </div>
 
           <div class="sell-summary-bar">
@@ -1124,6 +1151,7 @@ function bindSellStageEvents(container, state, uiDraft, handlers) {
   container.querySelectorAll('.btn-sell-step').forEach((btn) => {
     btn.addEventListener('click', () => {
       const asset = btn.getAttribute('data-asset');
+      if (!SECTOR_IDS.includes(asset)) return;
       const delta = Number(btn.getAttribute('data-delta'));
       const maxQty = myPlayer.shares[asset] ?? 0;
       const next = Math.max(0, Math.min(maxQty, (uiDraft.sellOrders[asset] ?? 0) + delta));
@@ -1135,6 +1163,7 @@ function bindSellStageEvents(container, state, uiDraft, handlers) {
   container.querySelectorAll('.btn-sell-all').forEach((btn) => {
     btn.addEventListener('click', () => {
       const asset = btn.getAttribute('data-asset');
+      if (!SECTOR_IDS.includes(asset)) return;
       const maxQty = Number(btn.getAttribute('data-max'));
       uiDraft.sellOrders[asset] = (uiDraft.sellOrders[asset] ?? 0) === maxQty ? 0 : maxQty;
       handlers.onRerender();
@@ -1142,7 +1171,13 @@ function bindSellStageEvents(container, state, uiDraft, handlers) {
   });
 
   container.querySelector('#btn-confirm-sell')?.addEventListener('click', () => {
-    handlers.onSubmitSell({ ...uiDraft.sellOrders });
+    const cleanOrders = {};
+    for (const s of SECTOR_IDS) {
+      if ((uiDraft.sellOrders[s] ?? 0) > 0) {
+        cleanOrders[s] = uiDraft.sellOrders[s];
+      }
+    }
+    handlers.onSubmitSell(cleanOrders);
   });
 }
 
