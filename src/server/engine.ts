@@ -547,53 +547,130 @@ function executeActionCard(
 ): void {
   switch (card.action) {
     case 'info_bursa': {
+      const chosenSectors = payload.infoBursaSectors;
+      if (!chosenSectors || chosenSectors.length !== 2) {
+        throw new Error('Pilih 2 sektor saham yang ingin diintip kartu ekonominya.');
+      }
+      const [s1, s2] = chosenSectors;
+      if (!SECTOR_IDS.includes(s1) || !SECTOR_IDS.includes(s2)) {
+        throw new Error('Sektor pilihan Info Bursa tidak valid (bukan Reksadana).');
+      }
+      if (s1 === s2) {
+        throw new Error('Pilih 2 sektor yang berbeda untuk Info Bursa.');
+      }
+
       state.marketCards.splice(cardIndex, 1);
       state.discardedMarketCards.push(card);
       player.coins += 2;
 
-      const topTwo = state.economyDeck.slice(0, 2);
-      player.peekedEconomy = topTwo.map((ecoCard, idx) => ({
-        slotIndex: idx,
-        sector: state.sectorOrder[idx],
-        card: ecoCard,
-      }));
+      const newlyPeeked = [s1, s2].map((sec) => {
+        const slotIndex = state.sectorOrder.indexOf(sec);
+        const ecoCard = state.economyDeck[slotIndex];
+        if (!ecoCard) {
+          throw new Error('Kartu ekonomi untuk sektor tersebut tidak tersedia.');
+        }
+        return {
+          slotIndex,
+          sector: sec,
+          card: ecoCard,
+        };
+      });
+
+      // Gabungkan bila pemain memakai Info Bursa lebih dari sekali dalam minggu yang sama
+      const mergedMap = new Map<number, (typeof newlyPeeked)[number]>();
+      for (const existing of player.peekedEconomy ?? []) {
+        mergedMap.set(existing.slotIndex, existing);
+      }
+      for (const item of newlyPeeked) {
+        mergedMap.set(item.slotIndex, item);
+      }
+      player.peekedEconomy = [...mergedMap.values()].sort(
+        (a, b) => a.slotIndex - b.slotIndex
+      );
 
       pushLog(
         state,
-        `${player.name} menggunakan Info Bursa (+2 koin & mengintip 2 kartu ekonomi teratas secara rahasia).`,
+        `${player.name} menggunakan Info Bursa (+2 koin & mengintip kartu ekonomi ${SECTOR_CONFIGS[s1].name} & ${SECTOR_CONFIGS[s2].name} secara rahasia).`,
         'good'
       );
       break;
     }
 
     case 'rumor': {
-      const targetSector = payload.targetSector;
-      const direction = payload.direction;
-      if (!targetSector || !SECTOR_IDS.includes(targetSector)) {
-        throw new Error('Pilih sektor saham (bukan Reksadana) untuk kartu Rumor.');
-      }
-      if (direction !== 1 && direction !== -1) {
-        throw new Error('Pilih arah Rumor: naik (+1) atau turun (-1).');
-      }
-      const cfg = SECTOR_CONFIGS[targetSector];
-      const currentIdx = state.sectorTrackIndices[targetSector];
-      const nextIdx = currentIdx + direction;
-      if (nextIdx < 0 || nextIdx >= cfg.track.length) {
+      const rawMoves =
+        payload.rumorMoves && payload.rumorMoves.length > 0
+          ? payload.rumorMoves
+          : payload.targetSector && payload.direction
+          ? [{ sector: payload.targetSector, delta: payload.direction }]
+          : null;
+
+      if (!rawMoves || (rawMoves.length !== 1 && rawMoves.length !== 2)) {
         throw new Error(
-          `Rumor tidak dapat memicu ${nextIdx < 0 ? 'Stock Crash' : 'Stock Split'} pada ${cfg.name}.`
+          'Rumor harus memilih 1 sektor (±1/±2 poin) atau 2 sektor berbeda (±1 poin masing-masing).'
         );
       }
 
-      const oldPrice = cfg.track[currentIdx];
-      const newPrice = cfg.track[nextIdx];
+      if (rawMoves.length === 1) {
+        const m = rawMoves[0];
+        if (!SECTOR_IDS.includes(m.sector)) {
+          throw new Error('Pilih sektor saham (bukan Reksadana) untuk kartu Rumor.');
+        }
+        if (![-2, -1, 1, 2].includes(m.delta)) {
+          throw new Error('Perubahan Rumor untuk 1 sektor harus ±1 atau ±2 poin.');
+        }
+      } else {
+        const [m1, m2] = rawMoves;
+        if (!SECTOR_IDS.includes(m1.sector) || !SECTOR_IDS.includes(m2.sector)) {
+          throw new Error('Pilih 2 sektor saham (bukan Reksadana) untuk kartu Rumor.');
+        }
+        if (m1.sector === m2.sector) {
+          throw new Error(
+            'Untuk mode 2 sektor, pilih 2 sektor berbeda (atau gunakan mode 1 sektor ±2 poin).'
+          );
+        }
+        if (![-1, 1].includes(m1.delta) || ![-1, 1].includes(m2.delta)) {
+          throw new Error('Pada mode 2 sektor, masing-masing sektor hanya dapat berubah ±1 poin.');
+        }
+      }
+
+      // Validasi seluruh langkah tidak memicu Stock Crash / Stock Split sebelum mutasi
+      const planned = rawMoves.map((m) => {
+        const cfg = SECTOR_CONFIGS[m.sector];
+        const currentIdx = state.sectorTrackIndices[m.sector];
+        const nextIdx = currentIdx + m.delta;
+        if (nextIdx < 0 || nextIdx >= cfg.track.length) {
+          throw new Error(
+            `Rumor tidak dapat memicu ${nextIdx < 0 ? 'Stock Crash' : 'Stock Split'} pada ${cfg.name}.`
+          );
+        }
+        return {
+          sector: m.sector,
+          cfg,
+          delta: m.delta,
+          oldPrice: cfg.track[currentIdx],
+          newPrice: cfg.track[nextIdx],
+          nextIdx,
+        };
+      });
+
       state.marketCards.splice(cardIndex, 1);
       state.discardedMarketCards.push(card);
-      state.sectorTrackIndices[targetSector] = nextIdx;
+      for (const step of planned) {
+        state.sectorTrackIndices[step.sector] = step.nextIdx;
+      }
+
+      const desc = planned
+        .map(
+          (s) =>
+            `${s.cfg.name} ${s.delta > 0 ? 'naik' : 'turun'} ${Math.abs(s.delta)} poin (${s.oldPrice} → ${s.newPrice})`
+        )
+        .join(', ');
+      const netDelta = planned.reduce((acc, s) => acc + s.delta, 0);
 
       pushLog(
         state,
-        `${player.name} menggunakan Rumor: ${cfg.name} ${direction > 0 ? 'naik' : 'turun'} 1 poin (${oldPrice} → ${newPrice}).`,
-        direction > 0 ? 'good' : 'bad'
+        `${player.name} menggunakan Rumor: ${desc}.`,
+        netDelta > 0 ? 'good' : netDelta < 0 ? 'bad' : 'special'
       );
       break;
     }

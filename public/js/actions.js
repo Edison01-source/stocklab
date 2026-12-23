@@ -352,57 +352,210 @@ export function renderCardDecisionModal(container, state, metadata, card, modalS
   let actionDisabledReason = '';
 
   if (card.action === 'info_bursa') {
-    actionControlHtml = `
-      <p class="muted-text" style="margin-bottom: 10px;">
-        Dapatkan <strong>+2 koin</strong> dari bank dan langsung mengintip <strong>2 kartu ekonomi paling atas</strong> untuk Minggu ${state.week}.
-      </p>
-    `;
-  } else if (card.action === 'rumor') {
-    const selSector = modalState.targetSector ?? state.sectorOrder[0];
-    const secView = state.sectors[selSector];
-    const canUp = secView.trackIndex + 1 < secView.track.length;
-    const canDown = secView.trackIndex - 1 >= 0;
-    const dir = modalState.direction ?? (canUp ? 1 : -1);
-    const validDir = (dir === 1 && canUp) || (dir === -1 && canDown);
-    if (!validDir) {
+    const picked = modalState.infoBursaSectors ?? [];
+    const alreadyPeekedSet = new Set((me.peekedEconomy ?? []).map((p) => p.sector));
+
+    if (picked.length !== 2) {
       canExecuteAction = false;
-      actionDisabledReason = 'Arah tidak valid karena Rumor tidak boleh memicu Crash/Split.';
+      actionDisabledReason = `Pilih tepat 2 sektor saham yang ingin diintip (${picked.length}/2 dipilih).`;
     }
 
     actionControlHtml = `
-      <div class="form-group" style="margin-bottom:10px;">
-        <label for="rumor-sector-select">Target Sektor (bebas, selain Reksadana)</label>
-        <select id="rumor-sector-select">
-          ${state.sectorOrder
-            .map(
-              (s) => `
-              <option value="${s}" ${selSector === s ? 'selected' : ''}>
-                ${esc(ASSET_NAMES[s])} (Harga saat ini: ${state.sectors[s].price})
-              </option>
-            `
-            )
-            .join('')}
-        </select>
-      </div>
-      <div style="display:flex; gap:8px;">
-        <button
-          type="button"
-          class="btn btn-sm ${dir === 1 ? 'btn-primary' : 'btn-secondary'} btn-rumor-dir"
-          data-dir="1"
-          ${canUp ? '' : 'disabled'}
-        >
-          ▲ Naik +1 (${canUp ? secView.track[secView.trackIndex + 1] : 'Batas Split'})
-        </button>
-        <button
-          type="button"
-          class="btn btn-sm ${dir === -1 ? 'btn-danger' : 'btn-secondary'} btn-rumor-dir"
-          data-dir="-1"
-          ${canDown ? '' : 'disabled'}
-        >
-          ▼ Turun -1 (${canDown ? secView.track[secView.trackIndex - 1] : 'Batas Crash'})
-        </button>
+      <p class="muted-text" style="font-size:0.84rem; margin-bottom: 8px;">
+        Dapatkan <strong>+2 koin</strong> dari bank dan pilih <strong>2 sektor saham</strong> untuk melihat kartu ekonomi Minggu ${state.week} secara rahasia:
+      </p>
+      <div class="option-grid">
+        ${state.sectorOrder
+          .map((sec, idx) => {
+            const isSel = picked.includes(sec);
+            const seenBefore = alreadyPeekedSet.has(sec);
+            return `
+              <button
+                type="button"
+                class="pickable-card btn-toggle-ib ${isSel ? 'selected' : ''}"
+                data-sector="${sec}"
+              >
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                  <strong style="color:${ASSET_COLORS[sec]}">${esc(ASSET_NAMES[sec])}</strong>
+                  <span style="font-family:var(--font-mono); font-size:0.78rem;">Rp ${state.sectors[sec].price}</span>
+                </div>
+                <div style="font-size:0.76rem; color:var(--ink-secondary); margin-top:2px;">
+                  Slot #${idx + 1} ${seenBefore ? '· Sudah diintip ✓' : '· Kartu Ekonomi Rahasia'}
+                </div>
+              </button>
+            `;
+          })
+          .join('')}
       </div>
     `;
+  } else if (card.action === 'rumor') {
+    const mode = modalState.rumorMode ?? 'single'; // 'single' (±2/±1 pada 1 sektor) | 'split' (±1 pada 2 sektor)
+
+    if (mode === 'single') {
+      const selSector = modalState.targetSector ?? state.sectorOrder[0];
+      const secView = state.sectors[selSector];
+      const idx = secView.trackIndex;
+      const maxIdx = secView.track.length - 1;
+      const allowedDeltas = [2, 1, -1, -2].filter(
+        (d) => idx + d >= 0 && idx + d <= maxIdx
+      );
+      const chosenDelta = allowedDeltas.includes(modalState.singleDelta)
+        ? modalState.singleDelta
+        : allowedDeltas[0] ?? 1;
+      modalState.targetSector = selSector;
+      modalState.singleDelta = chosenDelta;
+
+      if (allowedDeltas.length === 0) {
+        canExecuteAction = false;
+        actionDisabledReason = 'Tidak ada langkah valid untuk sektor ini tanpa memicu Crash/Split.';
+      }
+
+      const deltaBtn = (d, label, variant) => {
+        const nextIdx = idx + d;
+        const ok = nextIdx >= 0 && nextIdx <= maxIdx;
+        const isSel = chosenDelta === d && ok;
+        const targetText = ok
+          ? `→ ${secView.track[nextIdx]}`
+          : d > 0
+          ? 'Batas Split'
+          : 'Batas Crash';
+        return `
+          <button
+            type="button"
+            class="btn btn-sm ${isSel ? variant : 'btn-secondary'} btn-rumor-single-delta"
+            data-delta="${d}"
+            ${ok ? '' : 'disabled'}
+          >
+            ${label} (${targetText})
+          </button>
+        `;
+      };
+
+      actionControlHtml = `
+        <div style="display:flex; gap:6px; margin-bottom:12px;">
+          <button type="button" class="btn btn-sm btn-primary btn-rumor-mode" data-mode="single" style="flex:1;">
+            1 Sektor (±2 / ±1 Poin)
+          </button>
+          <button type="button" class="btn btn-sm btn-secondary btn-rumor-mode" data-mode="split" style="flex:1;">
+            2 Sektor (±1 Poin)
+          </button>
+        </div>
+
+        <div class="form-group" style="margin-bottom:10px;">
+          <label for="rumor-sector-select">Target Sektor (selain Reksadana)</label>
+          <select id="rumor-sector-select">
+            ${state.sectorOrder
+              .map(
+                (s) => `
+                <option value="${s}" ${selSector === s ? 'selected' : ''}>
+                  ${esc(ASSET_NAMES[s])} (Harga saat ini: ${state.sectors[s].price})
+                </option>
+              `
+              )
+              .join('')}
+          </select>
+        </div>
+
+        <div class="option-grid" style="margin-top:6px;">
+          ${deltaBtn(2, '▲ Naik +2', 'btn-primary')}
+          ${deltaBtn(1, '▲ Naik +1', 'btn-primary')}
+          ${deltaBtn(-1, '▼ Turun -1', 'btn-danger')}
+          ${deltaBtn(-2, '▼ Turun -2', 'btn-danger')}
+        </div>
+      `;
+    } else {
+      // Mode 2 sektor berbeda (±1 masing-masing)
+      const secA = modalState.splitSectorA ?? state.sectorOrder[0];
+      let secB = modalState.splitSectorB ?? state.sectorOrder.find((s) => s !== secA);
+      if (secB === secA) {
+        secB = state.sectorOrder.find((s) => s !== secA);
+      }
+      modalState.splitSectorA = secA;
+      modalState.splitSectorB = secB;
+
+      const viewA = state.sectors[secA];
+      const viewB = state.sectors[secB];
+      const canAUp = viewA.trackIndex + 1 < viewA.track.length;
+      const canADown = viewA.trackIndex - 1 >= 0;
+      const canBUp = viewB.trackIndex + 1 < viewB.track.length;
+      const canBDown = viewB.trackIndex - 1 >= 0;
+
+      let dirA = modalState.splitDirA ?? (canAUp ? 1 : -1);
+      if ((dirA === 1 && !canAUp) || (dirA === -1 && !canADown)) {
+        dirA = canAUp ? 1 : -1;
+      }
+      let dirB = modalState.splitDirB ?? (canBUp ? 1 : -1);
+      if ((dirB === 1 && !canBUp) || (dirB === -1 && !canBDown)) {
+        dirB = canBUp ? 1 : -1;
+      }
+      modalState.splitDirA = dirA;
+      modalState.splitDirB = dirB;
+
+      const validA = (dirA === 1 && canAUp) || (dirA === -1 && canADown);
+      const validB = (dirB === 1 && canBUp) || (dirB === -1 && canBDown);
+      if (!validA || !validB) {
+        canExecuteAction = false;
+        actionDisabledReason = 'Salah satu sektor tidak punya langkah valid tanpa memicu Crash/Split.';
+      }
+
+      actionControlHtml = `
+        <div style="display:flex; gap:6px; margin-bottom:12px;">
+          <button type="button" class="btn btn-sm btn-secondary btn-rumor-mode" data-mode="single" style="flex:1;">
+            1 Sektor (±2 / ±1 Poin)
+          </button>
+          <button type="button" class="btn btn-sm btn-primary btn-rumor-mode" data-mode="split" style="flex:1;">
+            2 Sektor (±1 Poin)
+          </button>
+        </div>
+
+        <div class="form-group" style="margin-bottom:10px;">
+          <label for="rumor-split-sec-a">Sektor Pertama (±1 Poin)</label>
+          <select id="rumor-split-sec-a">
+            ${state.sectorOrder
+              .map(
+                (s) => `
+                <option value="${s}" ${secA === s ? 'selected' : ''}>
+                  ${esc(ASSET_NAMES[s])} (Harga: ${state.sectors[s].price})
+                </option>
+              `
+              )
+              .join('')}
+          </select>
+          <div style="display:flex; gap:8px; margin-top:6px;">
+            <button type="button" class="btn btn-sm ${dirA === 1 ? 'btn-primary' : 'btn-secondary'} btn-rumor-split-dir" data-slot="A" data-dir="1" ${canAUp ? '' : 'disabled'} style="flex:1;">
+              ▲ Naik +1 (${canAUp ? `→ ${viewA.track[viewA.trackIndex + 1]}` : 'Batas Split'})
+            </button>
+            <button type="button" class="btn btn-sm ${dirA === -1 ? 'btn-danger' : 'btn-secondary'} btn-rumor-split-dir" data-slot="A" data-dir="-1" ${canADown ? '' : 'disabled'} style="flex:1;">
+              ▼ Turun -1 (${canADown ? `→ ${viewA.track[viewA.trackIndex - 1]}` : 'Batas Crash'})
+            </button>
+          </div>
+        </div>
+
+        <div class="form-group" style="margin-bottom:6px;">
+          <label for="rumor-split-sec-b">Sektor Kedua (harus berbeda, ±1 Poin)</label>
+          <select id="rumor-split-sec-b">
+            ${state.sectorOrder
+              .filter((s) => s !== secA)
+              .map(
+                (s) => `
+                <option value="${s}" ${secB === s ? 'selected' : ''}>
+                  ${esc(ASSET_NAMES[s])} (Harga: ${state.sectors[s].price})
+                </option>
+              `
+              )
+              .join('')}
+          </select>
+          <div style="display:flex; gap:8px; margin-top:6px;">
+            <button type="button" class="btn btn-sm ${dirB === 1 ? 'btn-primary' : 'btn-secondary'} btn-rumor-split-dir" data-slot="B" data-dir="1" ${canBUp ? '' : 'disabled'} style="flex:1;">
+              ▲ Naik +1 (${canBUp ? `→ ${viewB.track[viewB.trackIndex + 1]}` : 'Batas Split'})
+            </button>
+            <button type="button" class="btn btn-sm ${dirB === -1 ? 'btn-danger' : 'btn-secondary'} btn-rumor-split-dir" data-slot="B" data-dir="-1" ${canBDown ? '' : 'disabled'} style="flex:1;">
+              ▼ Turun -1 (${canBDown ? `→ ${viewB.track[viewB.trackIndex - 1]}` : 'Batas Crash'})
+            </button>
+          </div>
+        </div>
+      `;
+    }
   } else if (card.action === 'quickbuy') {
     const otherCards = state.marketCards.filter((c) => c.id !== card.id);
     const picked = modalState.quickbuyCardIds ?? [];
@@ -625,18 +778,67 @@ export function renderCardDecisionModal(container, state, metadata, card, modalS
     handlers.onSubmit({ cardId: card.id, mode: 'keep' });
   });
 
-  // Bind card-specific controls
+  // Bind card-specific controls — Info Bursa (pilih 2 sektor)
+  container.querySelectorAll('.btn-toggle-ib').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sec = btn.getAttribute('data-sector');
+      const cur = [...(modalState.infoBursaSectors ?? [])];
+      const idx = cur.indexOf(sec);
+      if (idx >= 0) {
+        cur.splice(idx, 1);
+      } else if (cur.length < 2) {
+        cur.push(sec);
+      } else {
+        cur.shift();
+        cur.push(sec);
+      }
+      modalState.infoBursaSectors = cur;
+      handlers.onUpdateModal();
+    });
+  });
+
+  // Bind card-specific controls — Rumor (mode 1 sektor ±2/±1 atau 2 sektor ±1)
+  container.querySelectorAll('.btn-rumor-mode').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      modalState.rumorMode = btn.getAttribute('data-mode');
+      handlers.onUpdateModal();
+    });
+  });
+
   container.querySelector('#rumor-sector-select')?.addEventListener('change', (e) => {
-    const sector = e.target.value;
-    const secView = state.sectors[sector];
-    modalState.targetSector = sector;
-    modalState.direction = secView.trackIndex + 1 < secView.track.length ? 1 : -1;
+    modalState.targetSector = e.target.value;
+    modalState.singleDelta = undefined;
     handlers.onUpdateModal();
   });
 
-  container.querySelectorAll('.btn-rumor-dir').forEach((btn) => {
+  container.querySelectorAll('.btn-rumor-single-delta').forEach((btn) => {
     btn.addEventListener('click', () => {
-      modalState.direction = Number(btn.getAttribute('data-dir'));
+      modalState.singleDelta = Number(btn.getAttribute('data-delta'));
+      handlers.onUpdateModal();
+    });
+  });
+
+  container.querySelector('#rumor-split-sec-a')?.addEventListener('change', (e) => {
+    modalState.splitSectorA = e.target.value;
+    if (modalState.splitSectorB === modalState.splitSectorA) {
+      modalState.splitSectorB = state.sectorOrder.find((s) => s !== modalState.splitSectorA);
+    }
+    modalState.splitDirA = undefined;
+    handlers.onUpdateModal();
+  });
+
+  container.querySelector('#rumor-split-sec-b')?.addEventListener('change', (e) => {
+    modalState.splitSectorB = e.target.value;
+    modalState.splitDirB = undefined;
+    handlers.onUpdateModal();
+  });
+
+  container.querySelectorAll('.btn-rumor-split-dir').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const slot = btn.getAttribute('data-slot');
+      const dir = Number(btn.getAttribute('data-dir'));
+      if (slot === 'A') modalState.splitDirA = dir;
+      if (slot === 'B') modalState.splitDirB = dir;
       handlers.onUpdateModal();
     });
   });
@@ -690,12 +892,24 @@ export function renderCardDecisionModal(container, state, metadata, card, modalS
 
   container.querySelector('#btn-confirm-action')?.addEventListener('click', () => {
     const payload = { cardId: card.id, mode: 'use_action' };
-    if (card.action === 'rumor') {
-      const sector = modalState.targetSector ?? state.sectorOrder[0];
-      const secView = state.sectors[sector];
-      payload.targetSector = sector;
-      payload.direction =
-        modalState.direction ?? (secView.trackIndex + 1 < secView.track.length ? 1 : -1);
+    if (card.action === 'info_bursa') {
+      payload.infoBursaSectors = modalState.infoBursaSectors;
+    } else if (card.action === 'rumor') {
+      const mode = modalState.rumorMode ?? 'single';
+      if (mode === 'single') {
+        const sector = modalState.targetSector ?? state.sectorOrder[0];
+        payload.rumorMoves = [
+          { sector, delta: modalState.singleDelta ?? 1 },
+        ];
+      } else {
+        const secA = modalState.splitSectorA ?? state.sectorOrder[0];
+        const secB =
+          modalState.splitSectorB ?? state.sectorOrder.find((s) => s !== secA);
+        payload.rumorMoves = [
+          { sector: secA, delta: modalState.splitDirA ?? 1 },
+          { sector: secB, delta: modalState.splitDirB ?? 1 },
+        ];
+      }
     } else if (card.action === 'quickbuy') {
       payload.quickbuyCardIds = modalState.quickbuyCardIds;
     } else if (card.action === 'trading_fee') {

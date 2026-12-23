@@ -174,12 +174,20 @@ export interface GameState {
   finalStandings: FinalStanding[];
 }
 
+export interface RumorMove {
+  sector: SectorId;
+  delta: -2 | -1 | 1 | 2;
+}
+
 export interface ActionPlayPayload {
   cardId: string;
   mode: 'keep' | 'use_action';
-  // For Rumor
+  // For Info Bursa (pilih 2 sektor untuk diintip kartu ekonominya)
+  infoBursaSectors?: [SectorId, SectorId];
+  // For Rumor (1 sektor ±1/±2 poin atau 2 sektor berbeda ±1 poin)
+  rumorMoves?: RumorMove[];
   targetSector?: SectorId;
-  direction?: 1 | -1;
+  direction?: -2 | -1 | 1 | 2;
   // For Quickbuy
   quickbuyCardIds?: [string, string];
   // For Trading Fee (use_action)

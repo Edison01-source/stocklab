@@ -157,7 +157,7 @@ describe('Bidding & Secret State Rules', () => {
 });
 
 describe('5 Kartu Aksi & Utang Rules', () => {
-  it('Info Bursa grants +2 coins and private peek of top 2 economy cards', () => {
+  it('Info Bursa grants +2 coins, lets player pick any 2 sectors to peek privately, and merges multiple peeks in same week', () => {
     const { state } = makeStarted3PlayerGame();
     const [a, b, c] = state.turnOrder;
     submitBid(state, a, 3);
@@ -166,23 +166,55 @@ describe('5 Kartu Aksi & Utang Rules', () => {
 
     const active = getActivePlayerId(state)!;
     state.marketCards[0] = { id: 'ib_1', sector: 'keuangan', action: 'info_bursa' };
-    const top0 = state.economyDeck[0];
-    const top1 = state.economyDeck[1];
+    state.marketCards[3] = { id: 'ib_2', sector: 'tambang', action: 'info_bursa' };
 
-    playActionTurn(state, active, { cardId: 'ib_1', mode: 'use_action' });
+    const sec0 = state.sectorOrder[0];
+    const sec1 = state.sectorOrder[1];
+    const sec2 = state.sectorOrder[2];
+    const sec3 = state.sectorOrder[3];
+
+    // Sektor duplikat ditolak
+    assert.throws(
+      () =>
+        playActionTurn(state, active, {
+          cardId: 'ib_1',
+          mode: 'use_action',
+          infoBursaSectors: [sec2, sec2],
+        }),
+      /2 sektor yang berbeda/
+    );
+
+    // Pemain memilih slot 2 & slot 3 (bukan hanya 2 teratas)
+    playActionTurn(state, active, {
+      cardId: 'ib_1',
+      mode: 'use_action',
+      infoBursaSectors: [sec2, sec3],
+    });
 
     const activePlayer = state.players.find((p) => p.id === active)!;
     assert.equal(activePlayer.coins, 14); // 15 - 3 + 2
     assert.equal(activePlayer.peekedEconomy?.length, 2);
-    assert.equal(activePlayer.peekedEconomy?.[0].card.id, top0.id);
-    assert.equal(activePlayer.peekedEconomy?.[1].card.id, top1.id);
+    assert.equal(activePlayer.peekedEconomy?.[0].sector, sec2);
+    assert.equal(activePlayer.peekedEconomy?.[0].card.id, state.economyDeck[2].id);
+    assert.equal(activePlayer.peekedEconomy?.[1].sector, sec3);
+    assert.equal(activePlayer.peekedEconomy?.[1].card.id, state.economyDeck[3].id);
 
     // Pemain lain tidak boleh melihat intipan
     const otherView = getPublicGameStateForPlayer(state, b);
     assert.equal(otherView.me?.peekedEconomy, null);
+
+    // Giliran b & c ambil kartu biasa, lalu giliran active lagi pakai Info Bursa ke-2 untuk slot 0 & 1
+    playActionTurn(state, b, { cardId: state.marketCards[0].id, mode: 'keep' });
+    playActionTurn(state, c, { cardId: state.marketCards[0].id, mode: 'keep' });
+    playActionTurn(state, active, {
+      cardId: 'ib_2',
+      mode: 'use_action',
+      infoBursaSectors: [sec0, sec1],
+    });
+    assert.equal(activePlayer.peekedEconomy?.length, 4, 'Intipan ke-2 digabung sehingga terlihat semua 4 sektor');
   });
 
-  it('Rumor moves any non-reksadana sector +/-1 step and cannot trigger Crash/Split', () => {
+  it('Rumor supports +/-2 on 1 sector OR +/-1 on 2 different sectors and never triggers Crash/Split', () => {
     const { state } = makeStarted3PlayerGame();
     const [a, b, c] = state.turnOrder;
     submitBid(state, a, 3);
@@ -190,28 +222,54 @@ describe('5 Kartu Aksi & Utang Rules', () => {
     submitBid(state, c, 1);
 
     // Tambang track: [2, 3, 5, 6, 8, 9]
-    state.sectorTrackIndices.tambang = 0; // harga 2 (batas bawah)
+    state.sectorTrackIndices.tambang = 1; // harga 3 (hanya 1 langkah di atas batas bawah)
     state.marketCards[0] = { id: 'rm_1', sector: 'konsumer', action: 'rumor' };
+    state.marketCards[1] = { id: 'rm_2', sector: 'keuangan', action: 'rumor' };
 
+    // -2 dari idx 1 -> -1 (Crash!) harus ditolak
     assert.throws(
       () =>
         playActionTurn(state, a, {
           cardId: 'rm_1',
           mode: 'use_action',
-          targetSector: 'tambang',
-          direction: -1,
+          rumorMoves: [{ sector: 'tambang', delta: -2 }],
         }),
       /Stock Crash/
     );
 
-    // Naik 1 langkah: 2 -> 3 berhasil
+    // Mode 1: +2 pada 1 sektor (Tambang: idx 1 [3] -> idx 3 [6])
     playActionTurn(state, a, {
       cardId: 'rm_1',
       mode: 'use_action',
-      targetSector: 'tambang',
-      direction: 1,
+      rumorMoves: [{ sector: 'tambang', delta: 2 }],
     });
-    assert.equal(getSectorPrice(state, 'tambang'), 3);
+    assert.equal(getSectorPrice(state, 'tambang'), 6);
+
+    // Mode 2: 2 sektor sama harus ditolak
+    assert.throws(
+      () =>
+        playActionTurn(state, b, {
+          cardId: 'rm_2',
+          mode: 'use_action',
+          rumorMoves: [
+            { sector: 'keuangan', delta: 1 },
+            { sector: 'keuangan', delta: 1 },
+          ],
+        }),
+      /2 sektor berbeda/
+    );
+
+    // Mode 2: +1 Keuangan (5 -> 6) dan -1 Konsumer (5 -> 4) secara bersamaan
+    playActionTurn(state, b, {
+      cardId: 'rm_2',
+      mode: 'use_action',
+      rumorMoves: [
+        { sector: 'keuangan', delta: 1 },
+        { sector: 'konsumer', delta: -1 },
+      ],
+    });
+    assert.equal(getSectorPrice(state, 'keuangan'), 6);
+    assert.equal(getSectorPrice(state, 'konsumer'), 4);
   });
 
   it('Quickbuy discards itself, saves 2 other cards, charges Trading Fee if picked, and skips rest of action phase', () => {

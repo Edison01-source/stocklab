@@ -64,13 +64,25 @@ export function runBotActionTurn(state: GameState, bot: PlayerState): void {
   const cards = state.marketCards;
   if (cards.length === 0) return;
 
-  // 1. Cek Info Bursa jika belum mengintip minggu ini
-  if (!bot.peekedEconomy) {
+  // 1. Cek Info Bursa jika masih ada sektor yang belum diintip minggu ini
+  const alreadyPeeked = new Set((bot.peekedEconomy ?? []).map((p) => p.sector));
+  if (alreadyPeeked.size < 2) {
     const infoCard = cards.find((c) => c.action === 'info_bursa');
     if (infoCard && Math.random() < 0.72) {
+      const prioritized = [...SECTOR_IDS].sort((a, b) => {
+        const aUnseen = alreadyPeeked.has(a) ? 0 : 10;
+        const bUnseen = alreadyPeeked.has(b) ? 0 : 10;
+        return (
+          bUnseen +
+          bot.shares[b] * 3 +
+          getSectorPrice(state, b) -
+          (aUnseen + bot.shares[a] * 3 + getSectorPrice(state, a))
+        );
+      });
       playActionTurn(state, bot.id, {
         cardId: infoCard.id,
         mode: 'use_action',
+        infoBursaSectors: [prioritized[0], prioritized[1]],
       });
       return;
     }
@@ -113,21 +125,41 @@ export function runBotActionTurn(state: GameState, bot: PlayerState): void {
     }
   }
 
-  // 4. Cek Rumor untuk menaikkan sektor yang dimiliki bot
+  // 4. Cek Rumor (+2 di 1 sektor atau +1 di 2 sektor milik bot)
   const rumorCard = cards.find((c) => c.action === 'rumor');
-  if (rumorCard && Math.random() < 0.5) {
-    const ownedSectors = SECTOR_IDS.filter(
+  if (rumorCard && Math.random() < 0.55) {
+    const ownedUp1 = SECTOR_IDS.filter(
       (s) =>
         bot.shares[s] > 0 &&
         state.sectorTrackIndices[s] + 1 < SECTOR_CONFIGS[s].track.length
+    ).sort((a, b) => bot.shares[b] - bot.shares[a]);
+
+    const bestUp2 = ownedUp1.find(
+      (s) => state.sectorTrackIndices[s] + 2 < SECTOR_CONFIGS[s].track.length
     );
-    if (ownedSectors.length > 0) {
-      ownedSectors.sort((a, b) => bot.shares[b] - bot.shares[a]);
+
+    if (ownedUp1.length >= 2 && Math.random() < 0.5) {
       playActionTurn(state, bot.id, {
         cardId: rumorCard.id,
         mode: 'use_action',
-        targetSector: ownedSectors[0],
-        direction: 1,
+        rumorMoves: [
+          { sector: ownedUp1[0], delta: 1 },
+          { sector: ownedUp1[1], delta: 1 },
+        ],
+      });
+      return;
+    } else if (bestUp2) {
+      playActionTurn(state, bot.id, {
+        cardId: rumorCard.id,
+        mode: 'use_action',
+        rumorMoves: [{ sector: bestUp2, delta: 2 }],
+      });
+      return;
+    } else if (ownedUp1.length > 0) {
+      playActionTurn(state, bot.id, {
+        cardId: rumorCard.id,
+        mode: 'use_action',
+        rumorMoves: [{ sector: ownedUp1[0], delta: 1 }],
       });
       return;
     }

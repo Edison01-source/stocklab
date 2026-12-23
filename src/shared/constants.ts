@@ -85,15 +85,15 @@ export const ACTION_METADATA: Record<
 > = {
   info_bursa: {
     title: 'Info Bursa',
-    shortDesc: '+2 Koin & intip 2 kartu ekonomi teratas',
+    shortDesc: '+2 Koin & pilih 2 sektor untuk intip kartu ekonominya',
     fullDesc:
-      'Mendapat 2 koin dari bank dan dapat melihat secara rahasia 2 kartu ekonomi paling atas untuk minggu ini.',
+      'Mendapat 2 koin dari bank dan memilih 2 sektor saham untuk mengintip kartu ekonomi minggu ini secara rahasia.',
   },
   rumor: {
     title: 'Rumor',
-    shortDesc: 'Naik/turun 1 poin sektor bebas (tanpa Crash/Split)',
+    shortDesc: '±2 poin di 1 sektor atau ±1 poin di 2 sektor (tanpa Crash/Split)',
     fullDesc:
-      'Menaikkan atau menurunkan harga 1 sektor saham (bukan Reksadana) sebesar 1 langkah pada papan harga. Tidak dapat memicu Stock Crash atau Stock Split.',
+      'Menggerakkan harga saham hingga 2 langkah pada 1 sektor (±2 atau ±1) ATAU masing-masing ±1 langkah pada 2 sektor berbeda (bukan Reksadana). Tidak dapat memicu Stock Crash atau Stock Split.',
   },
   quickbuy: {
     title: 'Quickbuy',

@@ -202,6 +202,8 @@ function openActionModal(card) {
   uiDraft.openCardId = card.id;
   uiDraft.cardModalState = {
     quickbuyCardIds: [],
+    infoBursaSectors: [],
+    rumorMode: 'single',
   };
   els.actionModalBackdrop.classList.remove('hidden');
   renderOpenActionModal();
