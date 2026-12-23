@@ -268,4 +268,101 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
       await app.close();
     }
   });
+
+  it('allows room creator to be non-playing Host & Judge (hostOnly) with full Judge view while 3-5 players play privately', async () => {
+    const app = createStocklabServer(0);
+    await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const port = (app.server.address() as AddressInfo).port;
+    const wsUrl = `ws://127.0.0.1:${port}/ws`;
+
+    const host = new TestWsClient(wsUrl);
+    const p1 = new TestWsClient(wsUrl);
+    const p2 = new TestWsClient(wsUrl);
+    const p3 = new TestWsClient(wsUrl);
+
+    try {
+      await Promise.all([host.waitOpen(), p1.waitOpen(), p2.waitOpen(), p3.waitOpen()]);
+
+      // Buat room sebagai Juri / Host Saja (tidak ikut bermain)
+      host.send('create_room', { playerName: 'Panitia', hostOnly: true });
+      const hSession = await host.nextMessage((m) => m.type === 'session_joined');
+      assert.equal(hSession.isHostOnly, true);
+      const roomCode = String(hSession.roomCode);
+      const hostId = String(hSession.playerId);
+      const hostToken = String(hSession.reconnectToken);
+
+      const hLobby = (await host.nextMessage((m) => m.type === 'state_update')).state as {
+        hostIsPlaying: boolean;
+        isHostViewer: boolean;
+        players: unknown[];
+      };
+      assert.equal(hLobby.hostIsPlaying, false);
+      assert.equal(hLobby.isHostViewer, true);
+      assert.equal(hLobby.players.length, 0, 'Host-only tidak menempati kursi pemain');
+
+      // 3 pemain nyata bergabung
+      p1.send('join_room', { roomCode, playerName: 'Peserta1' });
+      await p1.nextMessage((m) => m.type === 'session_joined');
+      p2.send('join_room', { roomCode, playerName: 'Peserta2' });
+      await p2.nextMessage((m) => m.type === 'session_joined');
+      p3.send('join_room', { roomCode, playerName: 'Peserta3' });
+      await p3.nextMessage((m) => m.type === 'session_joined');
+
+      // Host-only memulai game
+      host.send('start_game');
+      const hostOrderState = (await host.nextMessage(
+        (m) => m.type === 'state_update' && (m.state as { phase: string }).phase === 'order_draw'
+      )).state as {
+        isJudgeView: boolean;
+        isHostViewer: boolean;
+        judgeData: { orderDrawValues: Array<{ value: number }> };
+      };
+      assert.equal(hostOrderState.isJudgeView, true);
+      assert.equal(hostOrderState.isHostViewer, true);
+      assert.equal(hostOrderState.judgeData.orderDrawValues.length, 3);
+
+      // Host-only dilarang ikut memilih kartu urutan sebagai pemain
+      host.send('pick_order_card', { slotIndex: 0 });
+      const err = await host.nextMessage((m) => m.type === 'error');
+      assert.match(String(err.message), /hanya tersedia untuk pemain/);
+
+      // Ketiga pemain memilih kartu urutan -> lanjut Bidding
+      p1.send('pick_order_card', { slotIndex: 0 });
+      p2.send('pick_order_card', { slotIndex: 1 });
+      p3.send('pick_order_card', { slotIndex: 2 });
+
+      const p1BidState = (await p1.nextMessage(
+        (m) => m.type === 'state_update' && (m.state as { phase: string }).phase === 'bidding'
+      )).state as {
+        isJudgeView?: boolean;
+        players: Array<{ name: string; coins: number | null }>;
+      };
+      assert.equal(p1BidState.isJudgeView, undefined);
+      assert.equal(
+        p1BidState.players.find((p) => p.name === 'Peserta2')?.coins,
+        null,
+        'Pemain tetap tidak bisa melihat koin lawan'
+      );
+
+      // Host-only disconnect & reconnect tetap kembali sebagai Host & Juri
+      host.close();
+      const hostRe = new TestWsClient(wsUrl);
+      await hostRe.waitOpen();
+      hostRe.send('reconnect', {
+        roomCode,
+        playerId: hostId,
+        reconnectToken: hostToken,
+      });
+      const rejoined = await hostRe.nextMessage((m) => m.type === 'session_joined');
+      assert.equal(rejoined.reconnected, true);
+      assert.equal(rejoined.isHostOnly, true);
+      hostRe.close();
+    } finally {
+      host.close();
+      p1.close();
+      p2.close();
+      p3.close();
+      await app.close();
+    }
+  });
 });

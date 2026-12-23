@@ -131,14 +131,78 @@ export function createPlayer(
   };
 }
 
+export interface HostAccountInfo {
+  id: string;
+  name: string;
+  reconnectToken: string;
+  isPlaying: boolean;
+}
+
 export function createInitialGameState(
   roomCode: string,
-  hostName: string
-): { state: GameState; host: PlayerState } {
-  const host = createPlayer(hostName, 0, false);
+  hostName: string,
+  options?: { hostOnly?: boolean }
+): { state: GameState; host: PlayerState | null; hostAccount: HostAccountInfo } {
+  const hostOnly = Boolean(options?.hostOnly);
+  const cleanHostName = hostName.trim().slice(0, 20) || 'Host';
+
+  if (hostOnly) {
+    const hostId = `host_${crypto.randomBytes(5).toString('hex')}`;
+    const reconnectToken = crypto.randomBytes(12).toString('hex');
+    const state: GameState = {
+      roomCode,
+      hostId,
+      hostName: cleanHostName,
+      hostIsPlaying: false,
+      phase: 'lobby',
+      week: 0,
+      maxWeeks: MAX_WEEKS,
+      sectorOrder: [...SECTOR_IDS],
+      sectorTrackIndices: {
+        keuangan: SECTOR_CONFIGS.keuangan.startIndex,
+        konsumer: SECTOR_CONFIGS.konsumer.startIndex,
+        agrikultur: SECTOR_CONFIGS.agrikultur.startIndex,
+        tambang: SECTOR_CONFIGS.tambang.startIndex,
+      },
+      players: [],
+      turnOrder: [],
+      previousTurnOrder: [],
+      activeTurnPointer: 0,
+      marketDeck: [],
+      marketCards: [],
+      discardedMarketCards: [],
+      economyDeck: [],
+      discardedEconomyCards: [],
+      orderDrawSlots: [],
+      initialOrderResults: [],
+      lastBiddingResults: [],
+      lastEconomySummary: null,
+      logs: [],
+      finalStandings: [],
+    };
+    pushLog(
+      state,
+      `${cleanHostName} membuat room ${roomCode} sebagai Host & Juri (tidak ikut bermain).`,
+      'special'
+    );
+    return {
+      state,
+      host: null,
+      hostAccount: {
+        id: hostId,
+        name: cleanHostName,
+        reconnectToken,
+        isPlaying: false,
+      },
+    };
+  }
+
+  const host = createPlayer(cleanHostName, 0, false);
   const state: GameState = {
     roomCode,
     hostId: host.id,
+    hostName: host.name,
+    hostIsPlaying: true,
     phase: 'lobby',
     week: 0,
     maxWeeks: MAX_WEEKS,
@@ -167,7 +231,16 @@ export function createInitialGameState(
   };
 
   pushLog(state, `${host.name} membuat room ${roomCode}.`, 'neutral');
-  return { state, host };
+  return {
+    state,
+    host,
+    hostAccount: {
+      id: host.id,
+      name: host.name,
+      reconnectToken: host.reconnectToken,
+      isPlaying: true,
+    },
+  };
 }
 
 export function addPlayerToLobby(
@@ -214,9 +287,10 @@ export function removePlayerFromLobby(
   if (idx === -1) return;
   const [removed] = state.players.splice(idx, 1);
   state.turnOrder = state.turnOrder.filter((id) => id !== targetPlayerId);
-  if (state.hostId === targetPlayerId && state.players.length > 0) {
+  if (state.hostIsPlaying && state.hostId === targetPlayerId && state.players.length > 0) {
     const nextHuman = state.players.find((p) => !p.isBot) ?? state.players[0];
     state.hostId = nextHuman.id;
+    state.hostName = nextHuman.name;
   }
   pushLog(state, `${removed.name} keluar dari room.`, 'neutral');
 }
@@ -1419,32 +1493,7 @@ function resolveEconomyPhase(state: GameState): void {
   );
 }
 
-export function confirmEconomyContinue(
-  state: GameState,
-  playerId: string,
-  forceByHost = false
-): boolean {
-  if (state.phase !== 'economy' || !state.lastEconomySummary) {
-    throw new Error('Saat ini bukan ringkasan Fase Ekonomi.');
-  }
-
-  const player = getPlayerOrThrow(state, playerId);
-  if (forceByHost && player.id !== state.hostId) {
-    throw new Error('Hanya Host yang dapat memaksa lanjut.');
-  }
-
-  if (!state.lastEconomySummary.readyPlayerIds.includes(playerId)) {
-    state.lastEconomySummary.readyPlayerIds.push(playerId);
-  }
-
-  const allHumansReady = state.players
-    .filter((p) => !p.isBot && p.connected)
-    .every((p) => state.lastEconomySummary!.readyPlayerIds.includes(p.id));
-
-  if (!forceByHost && !allHumansReady) {
-    return false;
-  }
-
+function advanceAfterEconomy(state: GameState): void {
   if (state.week >= state.maxWeeks) {
     finalizeGame(state);
   } else {
@@ -1464,6 +1513,39 @@ export function confirmEconomyContinue(
       'neutral'
     );
   }
+}
+
+export function confirmEconomyContinue(
+  state: GameState,
+  actorId: string,
+  forceByHost = false
+): boolean {
+  if (state.phase !== 'economy' || !state.lastEconomySummary) {
+    throw new Error('Saat ini bukan ringkasan Fase Ekonomi.');
+  }
+
+  if (forceByHost) {
+    if (actorId !== state.hostId) {
+      throw new Error('Hanya Host yang dapat memaksa lanjut.');
+    }
+    advanceAfterEconomy(state);
+    return true;
+  }
+
+  const player = getPlayerOrThrow(state, actorId);
+  if (!state.lastEconomySummary.readyPlayerIds.includes(player.id)) {
+    state.lastEconomySummary.readyPlayerIds.push(player.id);
+  }
+
+  const allHumansReady = state.players
+    .filter((p) => !p.isBot && p.connected)
+    .every((p) => state.lastEconomySummary!.readyPlayerIds.includes(p.id));
+
+  if (!allHumansReady) {
+    return false;
+  }
+
+  advanceAfterEconomy(state);
   return true;
 }
 
@@ -1562,7 +1644,7 @@ export function getPublicGameStateForPlayer(
       avatarColor: p.avatarColor,
       isBot: p.isBot,
       connected: p.connected,
-      isHost: p.id === state.hostId,
+      isHost: state.hostIsPlaying && p.id === state.hostId,
       shares: { ...p.shares },
       debts: p.debts,
       coins: revealCoins ? p.coins : null,
@@ -1595,6 +1677,8 @@ export function getPublicGameStateForPlayer(
   return {
     roomCode: state.roomCode,
     hostId: state.hostId,
+    hostName: state.hostName,
+    hostIsPlaying: state.hostIsPlaying,
     phase: state.phase,
     week: state.week,
     maxWeeks: state.maxWeeks,
@@ -1621,7 +1705,7 @@ export function getPublicGameStateForPlayer(
       ? {
           id: viewer.id,
           name: viewer.name,
-          isHost: viewer.id === state.hostId,
+          isHost: state.hostIsPlaying && viewer.id === state.hostId,
           coins: viewer.coins,
           debts: viewer.debts,
           maxDebts: MAX_DEBTS_PER_PLAYER,
@@ -1652,7 +1736,7 @@ export function forceEconomyContinueByJudge(state: GameState): void {
     throw new Error('Hanya dapat melanjutkan saat berada di Fase Ekonomi.');
   }
   pushLog(state, 'Juri Lomba melanjutkan permainan ke fase berikutnya.', 'special');
-  confirmEconomyContinue(state, state.hostId, true);
+  advanceAfterEconomy(state);
 }
 
 /**

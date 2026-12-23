@@ -8,6 +8,12 @@ import {
   renderPriceBoard,
   renderTopBar,
 } from './board.js';
+import {
+  buildSidebarStateForBroadcast,
+  renderBroadcastStage,
+  renderBroadcastTopBar,
+  renderJudgeAuditPanel,
+} from './judgeView.js';
 import { renderLobbyView, renderRulesModal } from './lobby.js';
 import { showToast } from './utils.js';
 
@@ -22,6 +28,8 @@ let currentState = null;
 
 // Draft state per-fase agar input lokal tidak ter-reset saat pemain lain bergerak
 const uiDraft = {
+  createHostOnly: false,
+  projectorShield: false,
   bidAmount: 1,
   sellOrders: {},
   hideCoins: false,
@@ -38,11 +46,14 @@ const els = {
   wsStatusEntry: document.getElementById('ws-status-entry'),
   inputPlayerName: document.getElementById('input-player-name'),
   inputRoomCode: document.getElementById('input-room-code'),
+  btnRolePlayer: document.getElementById('btn-role-player'),
+  btnRoleHostOnly: document.getElementById('btn-role-host-only'),
   btnCreateRoom: document.getElementById('btn-create-room'),
   btnJoinRoom: document.getElementById('btn-join-room'),
   btnRulesEntry: document.getElementById('btn-rules-entry'),
   gameTopbar: document.getElementById('game-topbar'),
   priceBoard: document.getElementById('price-board'),
+  hostJudgePanel: document.getElementById('host-judge-panel'),
   phaseStage: document.getElementById('phase-stage'),
   playersPanel: document.getElementById('players-panel'),
   logPanel: document.getElementById('log-panel'),
@@ -84,6 +95,17 @@ function updateConnectionBadge(status, label) {
   if (span) span.textContent = label;
 }
 
+function updateCreateRoleButtons() {
+  const hostOnly = uiDraft.createHostOnly;
+  els.btnRolePlayer?.classList.toggle('selected', !hostOnly);
+  els.btnRoleHostOnly?.classList.toggle('selected', hostOnly);
+  if (els.btnCreateRoom) {
+    els.btnCreateRoom.textContent = hostOnly
+      ? 'Buat Room sebagai Juri / Host'
+      : 'Buat Room & Ikut Bermain';
+  }
+}
+
 function connectWebSocket() {
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
@@ -119,9 +141,13 @@ function connectWebSocket() {
           roomCode: msg.roomCode,
           playerId: msg.playerId,
           reconnectToken: msg.reconnectToken,
+          isHostOnly: Boolean(msg.isHostOnly),
         });
         if (msg.reconnected) {
-          showToast(`Berhasil tersambung kembali ke room ${msg.roomCode}`, 'success');
+          showToast(
+            `Berhasil tersambung kembali ke room ${msg.roomCode}${msg.isHostOnly ? ' (Host & Juri)' : ''}`,
+            'success'
+          );
         }
         break;
 
@@ -272,6 +298,51 @@ function renderAll() {
   els.viewLobby.classList.add('hidden');
   els.viewGame.classList.remove('hidden');
 
+  // Mode Host & Juri (pembuat room memilih tidak ikut bermain)
+  if (currentState.isHostViewer) {
+    renderBroadcastTopBar(
+      els.gameTopbar,
+      currentState,
+      { projectorShield: uiDraft.projectorShield, isRoomHost: true },
+      {
+        onToggleShield: () => {
+          uiDraft.projectorShield = !uiDraft.projectorShield;
+          renderAll();
+        },
+        onAdvanceEconomy: () => sendWs('confirm_economy', { forceByHost: true }),
+        onRestartLobby: () => sendWs('restart_lobby'),
+        onOpenRules: openRulesModal,
+      }
+    );
+
+    renderPriceBoard(els.priceBoard, currentState);
+    renderJudgeAuditPanel(els.hostJudgePanel, currentState, uiDraft.projectorShield);
+    renderBroadcastStage(
+      els.phaseStage,
+      currentState,
+      metadata,
+      { projectorShield: uiDraft.projectorShield, isRoomHost: true },
+      {
+        onAdvanceEconomy: () => sendWs('confirm_economy', { forceByHost: true }),
+        onRestartLobby: () => sendWs('restart_lobby'),
+      }
+    );
+
+    const sidebarState = buildSidebarStateForBroadcast(
+      currentState,
+      uiDraft.projectorShield
+    );
+    renderPlayersPanel(els.playersPanel, sidebarState);
+    renderLogPanel(els.logPanel, sidebarState);
+    return;
+  }
+
+  // Mode Pemain biasa (termasuk Host yang ikut bermain)
+  if (els.hostJudgePanel) {
+    els.hostJudgePanel.classList.add('hidden');
+    els.hostJudgePanel.innerHTML = '';
+  }
+
   renderTopBar(els.gameTopbar, currentState, uiDraft, {
     onToggleHideCoins: () => {
       uiDraft.hideCoins = !uiDraft.hideCoins;
@@ -330,11 +401,22 @@ async function bootstrap() {
     // Fallback tetap jalan meski fetch awal gagal
   }
 
+  // Pilih peran pembuat room: Ikut Bermain vs Juri/Host Saja
+  els.btnRolePlayer?.addEventListener('click', () => {
+    uiDraft.createHostOnly = false;
+    updateCreateRoleButtons();
+  });
+  els.btnRoleHostOnly?.addEventListener('click', () => {
+    uiDraft.createHostOnly = true;
+    updateCreateRoleButtons();
+  });
+  updateCreateRoleButtons();
+
   // Bind tombol Entry Screen
   els.btnCreateRoom?.addEventListener('click', () => {
     const playerName = els.inputPlayerName.value.trim();
     if (!playerName) {
-      showToast('Masukkan nama pemain terlebih dahulu.', 'error');
+      showToast('Masukkan nama terlebih dahulu.', 'error');
       els.inputPlayerName.focus();
       return;
     }
@@ -342,7 +424,10 @@ async function bootstrap() {
       showToast('Server belum terhubung.', 'error');
       return;
     }
-    sendWs('create_room', { playerName });
+    sendWs('create_room', {
+      playerName,
+      hostOnly: uiDraft.createHostOnly,
+    });
   });
 
   els.btnJoinRoom?.addEventListener('click', () => {

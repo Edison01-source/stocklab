@@ -2,7 +2,7 @@ import { copyToClipboard, esc } from './utils.js';
 
 export function renderLobbyView(container, state, networkInfo, handlers) {
   const me = state.me;
-  const isHost = Boolean(me?.isHost);
+  const isHost = Boolean(me?.isHost || state.isHostViewer);
   const count = state.players.length;
   const canStart = count >= 3 && count <= 5;
 
@@ -86,7 +86,7 @@ export function renderLobbyView(container, state, networkInfo, handlers) {
         <div class="muted-text" style="font-size: 0.84rem;">
           <strong>Ringkasan Sesi:</strong> Modal awal <strong>15 koin</strong> (rahasia) ·
           <strong>6 Minggu</strong> · 4 Sektor diacak + Reksadana di tengah ·
-          Urutan fase: <strong>Buka Kartu → Bidding → Bursa → Jual → Ekonomi</strong>.
+          Urutan fase: <strong>Pilih Urutan → Buka Kartu → Bidding → Bursa → Jual → Ekonomi</strong>.
         </div>
       </section>
 
@@ -98,36 +98,56 @@ export function renderLobbyView(container, state, networkInfo, handlers) {
           </span>
         </div>
 
-        <div class="roster-list">
-          ${state.players
-            .map(
-              (p) => `
-              <div class="roster-item">
-                <div class="roster-player-info">
-                  <span class="avatar-circle" style="background:${esc(p.avatarColor)}">
-                    ${esc((p.name.replace(/^Bot\s+/i, '').slice(0, 1) || '?').toUpperCase())}
-                  </span>
-                  <div>
-                    <div style="font-weight: 700;">
-                      ${esc(p.name)}
-                      ${p.id === me?.id ? '<span class="tag tag-emerald">Kamu</span>' : ''}
-                    </div>
-                    <div style="display:flex; gap:6px; margin-top:2px;">
-                      ${p.isHost ? '<span class="tag tag-gold">Host</span>' : ''}
-                      ${p.isBot ? '<span class="tag tag-blue">Bot AI</span>' : ''}
-                      ${!p.connected && !p.isBot ? '<span class="tag tag-red">Terputus</span>' : ''}
-                    </div>
-                  </div>
-                </div>
-                ${
-                  isHost && !p.isHost
-                    ? `<button class="btn btn-ghost btn-sm btn-remove-player" data-player-id="${esc(p.id)}" type="button">Hapus</button>`
-                    : ''
-                }
+        ${
+          !state.hostIsPlaying
+            ? `
+            <div class="modal-section" style="background: var(--gold-soft); border-color: #d9b86c; margin-bottom:12px;">
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                <strong>Host &amp; Juri: ${esc(state.hostName)}</strong>
+                <span class="tag tag-gold">${state.isHostViewer ? 'Kamu · Tidak Ikut Main' : 'Tidak Ikut Main'}</span>
               </div>
-            `
-            )
-            .join('')}
+              <p class="muted-text" style="font-size:0.8rem; margin-top:4px;">
+                Host tidak menempati kursi pemain. Seluruh 3–5 slot di bawah khusus untuk peserta lomba, dan saat game dimulai Host otomatis masuk ke Panel Juri Lomba.
+              </p>
+            </div>
+          `
+            : ''
+        }
+
+        <div class="roster-list">
+          ${
+            state.players.length === 0
+              ? `<p class="muted-text" style="text-align:center; padding: 12px 0;">Belum ada peserta masuk. Bagikan kode room <strong>${esc(state.roomCode)}</strong> atau tambahkan Bot AI.</p>`
+              : state.players
+                  .map(
+                    (p) => `
+                    <div class="roster-item">
+                      <div class="roster-player-info">
+                        <span class="avatar-circle" style="background:${esc(p.avatarColor)}">
+                          ${esc((p.name.replace(/^Bot\s+/i, '').slice(0, 1) || '?').toUpperCase())}
+                        </span>
+                        <div>
+                          <div style="font-weight: 700;">
+                            ${esc(p.name)}
+                            ${p.id === me?.id ? '<span class="tag tag-emerald">Kamu</span>' : ''}
+                          </div>
+                          <div style="display:flex; gap:6px; margin-top:2px;">
+                            ${p.isHost ? '<span class="tag tag-gold">Host</span>' : ''}
+                            ${p.isBot ? '<span class="tag tag-blue">Bot AI</span>' : ''}
+                            ${!p.connected && !p.isBot ? '<span class="tag tag-red">Terputus</span>' : ''}
+                          </div>
+                        </div>
+                      </div>
+                      ${
+                        isHost && !p.isHost
+                          ? `<button class="btn btn-ghost btn-sm btn-remove-player" data-player-id="${esc(p.id)}" type="button">Hapus</button>`
+                          : ''
+                      }
+                    </div>
+                  `
+                  )
+                  .join('')
+          }
         </div>
 
         ${

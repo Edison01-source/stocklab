@@ -26,7 +26,8 @@ Dibangun dengan **TypeScript (Node.js 22+ native)** dan **Vanilla HTML/CSS/JS** 
 4. **Testing lintas perangkat (HP & Laptop):**
    - Pastikan HP/laptop teman terhubung ke **Wi-Fi yang sama** (atau hotspot HP).
    - Buka alamat `http://192.168.1.xx:3000` di browser HP masing-masing.
-   - Host membuat room → bagikan **Kode Room** (4 huruf) atau link langsung `/?room=XXXX`.
+   - Saat membuat room, Host dapat memilih **Ikut Bermain (Host + Pemain)** atau **Juri / Host Saja (Tidak Ikut Main)** — jika memilih *Juri / Host Saja*, Host tidak menempati slot 3–5 pemain dan otomatis masuk ke Panel Juri Lomba saat pertandingan dimulai!
+   - Bagikan **Kode Room** (4 huruf) atau link langsung `/?room=XXXX` ke peserta.
 5. **Testing sendiri di 1 laptop:**
    - Buka 3 tab browser ke `http://localhost:3000` (setiap tab punya sesi terpisah via `sessionStorage`), **atau**
    - Klik **"+ Tambah Bot AI"** di dalam Lobby untuk langsung bermain melawan Bot!

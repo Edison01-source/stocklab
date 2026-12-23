@@ -36,7 +36,7 @@ export const ECO_COLOR_LABELS = {
   merah: 'Merah',
   hijau: 'Hijau',
   biru: 'Biru',
-  ungu: 'Ungu · Prioritas',
+  ungu: 'Prioritas',
 };
 
 export function esc(value) {

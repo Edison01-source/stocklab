@@ -79,12 +79,12 @@
           </div>
 
           <div class="form-group">
-            <label for="input-player-name">Nama Pemain</label>
+            <label for="input-player-name">Nama Pemain / Host</label>
             <input
               id="input-player-name"
               type="text"
               maxlength="20"
-              placeholder="Contoh: Bima, Nadya, Raka"
+              placeholder="Contoh: Bima, Nadya, Juri Utama"
               autocomplete="nickname"
             />
           </div>
@@ -92,9 +92,33 @@
           <div class="entry-actions">
             <div class="action-block">
               <h3>Buat Room Baru</h3>
-              <p class="muted-text">Jadi Host dan bagikan kode room atau alamat Wi-Fi ke teman.</p>
+              <p class="muted-text">Pilih peranmu sebagai pembuat room:</p>
+              <div class="option-grid" style="margin-top:0; margin-bottom:10px;">
+                <button
+                  id="btn-role-player"
+                  type="button"
+                  class="pickable-card selected"
+                  data-host-only="false"
+                >
+                  <div style="font-weight:700; font-size:0.86rem;">Ikut Bermain</div>
+                  <div style="font-size:0.75rem; color:var(--ink-secondary);">
+                    Host + Pemain (dapat 15 koin &amp; kartu)
+                  </div>
+                </button>
+                <button
+                  id="btn-role-host-only"
+                  type="button"
+                  class="pickable-card"
+                  data-host-only="true"
+                >
+                  <div style="font-weight:700; font-size:0.86rem;">Juri / Host Saja</div>
+                  <div style="font-size:0.75rem; color:var(--ink-secondary);">
+                    Tidak ikut main · pantau &amp; atur lomba
+                  </div>
+                </button>
+              </div>
               <button id="btn-create-room" class="btn btn-primary btn-full" type="button">
-                Buat Room Stocklab
+                Buat Room &amp; Ikut Bermain
               </button>
             </div>
 
@@ -137,6 +161,9 @@
       <main class="tabletop-main">
         <!-- 5-Column Price Track Board -->
         <section id="price-board" class="price-board" aria-label="Papan Harga Saham"></section>
+
+        <!-- Non-Playing Host / Judge Audit Strip (hidden for players) -->
+        <section id="host-judge-panel" class="hidden" style="margin-bottom:18px;"></section>
 
         <!-- Two-Column Workspace: Active Phase Table + Sidebar (Players & Log) -->
         <div class="workspace-grid">

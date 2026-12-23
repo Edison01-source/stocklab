@@ -176,6 +176,8 @@ export interface FinalStanding {
 export interface GameState {
   roomCode: string;
   hostId: string;
+  hostName: string;
+  hostIsPlaying: boolean;
   phase: GamePhase;
   week: number;
   maxWeeks: number;
@@ -256,6 +258,9 @@ export interface PublicSectorView {
 export interface PublicGameState {
   roomCode: string;
   hostId: string;
+  hostName: string;
+  hostIsPlaying: boolean;
+  isHostViewer?: boolean;
   phase: GamePhase;
   week: number;
   maxWeeks: number;

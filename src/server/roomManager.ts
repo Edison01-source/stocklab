@@ -35,6 +35,7 @@ interface ClientSession {
   client: WsClient;
   roomCode: string | null;
   playerId: string | null;
+  isHostOnly: boolean;
   spectatorMode: SpectatorMode | null;
 }
 
@@ -43,9 +44,17 @@ interface SpectatorEntry {
   mode: SpectatorMode;
 }
 
+interface HostOnlyAccount {
+  id: string;
+  name: string;
+  reconnectToken: string;
+  client: WsClient | null;
+}
+
 interface RoomRecord {
   state: GameState;
   clients: Map<string, WsClient>; // playerId -> WsClient
+  hostOnlyAccount: HostOnlyAccount | null;
   spectators: Map<string, SpectatorEntry>; // client.id -> SpectatorEntry
   botTimer: NodeJS.Timeout | null;
   lastActivityAt: number;
@@ -61,15 +70,17 @@ export class RoomManager {
 
   constructor(judgeKey?: string) {
     this.judgeKey =
-      (judgeKey?.trim().toUpperCase()) ||
+      judgeKey?.trim().toUpperCase() ||
       crypto.randomBytes(3).toString('hex').toUpperCase();
 
     // Bersihkan room kosong yang idle lebih dari 2 jam
     this.cleanupTimer = setInterval(() => {
       const now = Date.now();
       for (const [code, room] of this.rooms.entries()) {
+        const hostConnected = Boolean(room.hostOnlyAccount?.client);
         if (
           room.clients.size === 0 &&
+          !hostConnected &&
           room.spectators.size === 0 &&
           now - room.lastActivityAt > 2 * 60 * 60 * 1000
         ) {
@@ -128,6 +139,7 @@ export class RoomManager {
       client,
       roomCode: null,
       playerId: null,
+      isHostOnly: false,
       spectatorMode: null,
     };
     this.sessions.set(client.id, session);
@@ -170,7 +182,11 @@ export class RoomManager {
     try {
       switch (type) {
         case 'create_room':
-          this.handleCreateRoom(session, String(payload.playerName ?? ''));
+          this.handleCreateRoom(
+            session,
+            String(payload.playerName ?? ''),
+            Boolean(payload.hostOnly)
+          );
           break;
         case 'join_room':
           this.handleJoinRoom(
@@ -208,8 +224,7 @@ export class RoomManager {
           this.handleJudgeAdvanceEconomy(session);
           break;
         case 'add_bot':
-          this.withPlayerRoom(session, (room, playerId) => {
-            this.assertHost(room, playerId);
+          this.withHostRoom(session, (room) => {
             const used = new Set(room.state.players.map((p) => p.name));
             const botName =
               BOT_NAMES.find((n) => !used.has(n)) ??
@@ -219,10 +234,9 @@ export class RoomManager {
           });
           break;
         case 'remove_player':
-          this.withPlayerRoom(session, (room, playerId) => {
-            this.assertHost(room, playerId);
+          this.withHostRoom(session, (room, actorId) => {
             const targetId = String(payload.targetPlayerId ?? '');
-            if (targetId === playerId) {
+            if (targetId === actorId) {
               throw new Error('Host tidak bisa mengeluarkan dirinya sendiri.');
             }
             removePlayerFromLobby(room.state, targetId);
@@ -238,8 +252,7 @@ export class RoomManager {
           });
           break;
         case 'start_game':
-          this.withPlayerRoom(session, (room, playerId) => {
-            this.assertHost(room, playerId);
+          this.withHostRoom(session, (room) => {
             startGame(room.state);
             this.broadcastRoomState(room);
             this.scheduleBots(room);
@@ -286,17 +299,25 @@ export class RoomManager {
             this.scheduleBots(room);
           });
           break;
-        case 'confirm_economy':
-          this.withPlayerRoom(session, (room, playerId) => {
-            const forceByHost = Boolean(payload.forceByHost);
-            confirmEconomyContinue(room.state, playerId, forceByHost);
-            this.broadcastRoomState(room);
-            this.scheduleBots(room);
-          });
+        case 'confirm_economy': {
+          const forceByHost = Boolean(payload.forceByHost);
+          if (forceByHost) {
+            this.withHostRoom(session, (room, actorId) => {
+              confirmEconomyContinue(room.state, actorId, true);
+              this.broadcastRoomState(room);
+              this.scheduleBots(room);
+            });
+          } else {
+            this.withPlayerRoom(session, (room, playerId) => {
+              confirmEconomyContinue(room.state, playerId, false);
+              this.broadcastRoomState(room);
+              this.scheduleBots(room);
+            });
+          }
           break;
+        }
         case 'restart_lobby':
-          this.withPlayerRoom(session, (room, playerId) => {
-            this.assertHost(room, playerId);
+          this.withHostRoom(session, (room) => {
             if (room.botTimer) {
               clearTimeout(room.botTimer);
               room.botTimer = null;
@@ -349,6 +370,7 @@ export class RoomManager {
     room.lastActivityAt = Date.now();
     session.roomCode = code;
     session.playerId = null;
+    session.isHostOnly = false;
     session.spectatorMode = mode;
 
     session.client.sendJson({
@@ -360,7 +382,9 @@ export class RoomManager {
   }
 
   private handleJudgeAdvanceEconomy(session: ClientSession): void {
-    if (session.spectatorMode !== 'judge' || !session.roomCode) {
+    const isAuthorizedJudge =
+      session.spectatorMode === 'judge' || session.isHostOnly;
+    if (!isAuthorizedJudge || !session.roomCode) {
       throw new Error('Hanya Juri terverifikasi yang dapat menjalankan kontrol ini.');
     }
     const room = this.rooms.get(session.roomCode);
@@ -373,19 +397,34 @@ export class RoomManager {
     this.scheduleBots(room);
   }
 
-  private handleCreateRoom(session: ClientSession, playerName: string): void {
+  private handleCreateRoom(
+    session: ClientSession,
+    playerName: string,
+    hostOnly = false
+  ): void {
     const clean = playerName.trim();
     if (!clean) {
-      throw new Error('Masukkan nama pemain terlebih dahulu.');
+      throw new Error('Masukkan nama terlebih dahulu.');
     }
 
     this.detachFromCurrentRoom(session, true);
 
     const code = this.generateRoomCode();
-    const { state, host } = createInitialGameState(code, clean);
+    const { state, host, hostAccount } = createInitialGameState(code, clean, {
+      hostOnly,
+    });
+
     const room: RoomRecord = {
       state,
-      clients: new Map([[host.id, session.client]]),
+      clients: host ? new Map([[host.id, session.client]]) : new Map(),
+      hostOnlyAccount: hostOnly
+        ? {
+            id: hostAccount.id,
+            name: hostAccount.name,
+            reconnectToken: hostAccount.reconnectToken,
+            client: session.client,
+          }
+        : null,
       spectators: new Map(),
       botTimer: null,
       lastActivityAt: Date.now(),
@@ -393,14 +432,16 @@ export class RoomManager {
     this.rooms.set(code, room);
 
     session.roomCode = code;
-    session.playerId = host.id;
+    session.playerId = hostAccount.id;
+    session.isHostOnly = hostOnly;
     session.spectatorMode = null;
 
     session.client.sendJson({
       type: 'session_joined',
       roomCode: code,
-      playerId: host.id,
-      reconnectToken: host.reconnectToken,
+      playerId: hostAccount.id,
+      reconnectToken: hostAccount.reconnectToken,
+      isHostOnly: hostOnly,
     });
     this.broadcastRoomState(room);
   }
@@ -424,6 +465,7 @@ export class RoomManager {
 
     session.roomCode = code;
     session.playerId = player.id;
+    session.isHostOnly = false;
     session.spectatorMode = null;
 
     session.client.sendJson({
@@ -431,6 +473,7 @@ export class RoomManager {
       roomCode: code,
       playerId: player.id,
       reconnectToken: player.reconnectToken,
+      isHostOnly: false,
     });
     this.broadcastRoomState(room);
   }
@@ -451,6 +494,33 @@ export class RoomManager {
       return;
     }
 
+    // 1. Cek apakah sesi yang reconnect adalah Host/Juri (tidak ikut bermain)
+    if (
+      room.hostOnlyAccount &&
+      room.hostOnlyAccount.id === playerId &&
+      room.hostOnlyAccount.reconnectToken === reconnectToken
+    ) {
+      this.detachFromCurrentRoom(session, true);
+      room.hostOnlyAccount.client = session.client;
+      room.lastActivityAt = Date.now();
+      session.roomCode = code;
+      session.playerId = room.hostOnlyAccount.id;
+      session.isHostOnly = true;
+      session.spectatorMode = null;
+
+      session.client.sendJson({
+        type: 'session_joined',
+        roomCode: code,
+        playerId: room.hostOnlyAccount.id,
+        reconnectToken: room.hostOnlyAccount.reconnectToken,
+        isHostOnly: true,
+        reconnected: true,
+      });
+      this.broadcastRoomState(room);
+      return;
+    }
+
+    // 2. Cek pemain reguler
     const player = room.state.players.find(
       (p) => p.id === playerId && p.reconnectToken === reconnectToken && !p.isBot
     );
@@ -469,6 +539,7 @@ export class RoomManager {
     room.lastActivityAt = Date.now();
     session.roomCode = code;
     session.playerId = player.id;
+    session.isHostOnly = false;
     session.spectatorMode = null;
 
     session.client.sendJson({
@@ -476,6 +547,7 @@ export class RoomManager {
       roomCode: code,
       playerId: player.id,
       reconnectToken: player.reconnectToken,
+      isHostOnly: false,
       reconnected: true,
     });
     this.broadcastRoomState(room);
@@ -487,33 +559,57 @@ export class RoomManager {
       this.detachFromCurrentRoom(session, true);
       return;
     }
-    if (!session.playerId) return;
 
     const room = this.rooms.get(session.roomCode);
     if (room) {
-      if (room.state.phase === 'lobby') {
-        removePlayerFromLobby(room.state, session.playerId);
-      } else {
-        const p = room.state.players.find((x) => x.id === session.playerId);
-        if (p) p.connected = false;
-      }
-      room.clients.delete(session.playerId);
-      if (room.state.players.length === 0) {
-        if (room.botTimer) clearTimeout(room.botTimer);
-        for (const spec of room.spectators.values()) {
-          spec.client.sendJson({
-            type: 'room_closed',
-            message: 'Room ditutup karena semua pemain telah keluar.',
-          });
+      if (session.isHostOnly && room.hostOnlyAccount) {
+        room.hostOnlyAccount.client = null;
+        if (room.state.players.length === 0) {
+          this.closeRoomRecord(session.roomCode, room);
+        } else if (room.state.phase === 'lobby') {
+          // Alihkan hak Host ke pemain manusia pertama agar lobby tetap bisa dimulai
+          const nextHost =
+            room.state.players.find((p) => !p.isBot) ?? room.state.players[0];
+          room.state.hostId = nextHost.id;
+          room.state.hostName = nextHost.name;
+          room.state.hostIsPlaying = true;
+          room.hostOnlyAccount = null;
+          this.broadcastRoomState(room);
+        } else {
+          this.broadcastRoomState(room);
         }
-        this.rooms.delete(session.roomCode);
-      } else {
-        this.broadcastRoomState(room);
+      } else if (session.playerId) {
+        if (room.state.phase === 'lobby') {
+          removePlayerFromLobby(room.state, session.playerId);
+        } else {
+          const p = room.state.players.find((x) => x.id === session.playerId);
+          if (p) p.connected = false;
+        }
+        room.clients.delete(session.playerId);
+        const hasNonPlayingHost = Boolean(room.hostOnlyAccount?.client);
+        if (room.state.players.length === 0 && !hasNonPlayingHost) {
+          this.closeRoomRecord(session.roomCode, room);
+        } else {
+          this.broadcastRoomState(room);
+        }
       }
     }
+
     session.roomCode = null;
     session.playerId = null;
+    session.isHostOnly = false;
     session.spectatorMode = null;
+  }
+
+  private closeRoomRecord(code: string, room: RoomRecord): void {
+    if (room.botTimer) clearTimeout(room.botTimer);
+    for (const spec of room.spectators.values()) {
+      spec.client.sendJson({
+        type: 'room_closed',
+        message: 'Room ditutup karena semua pemain & host telah keluar.',
+      });
+    }
+    this.rooms.delete(code);
   }
 
   private detachFromCurrentRoom(
@@ -523,7 +619,18 @@ export class RoomManager {
     if (!session.roomCode) return;
     const oldRoom = this.rooms.get(session.roomCode);
     if (oldRoom) {
-      if (session.playerId && oldRoom.clients.get(session.playerId) === session.client) {
+      if (
+        session.isHostOnly &&
+        oldRoom.hostOnlyAccount &&
+        oldRoom.hostOnlyAccount.client === session.client
+      ) {
+        oldRoom.hostOnlyAccount.client = null;
+      }
+      if (
+        !session.isHostOnly &&
+        session.playerId &&
+        oldRoom.clients.get(session.playerId) === session.client
+      ) {
         oldRoom.clients.delete(session.playerId);
       }
       const removedSpec = oldRoom.spectators.delete(session.client.id);
@@ -533,6 +640,7 @@ export class RoomManager {
     }
     session.roomCode = null;
     session.playerId = null;
+    session.isHostOnly = false;
     session.spectatorMode = null;
   }
 
@@ -546,6 +654,16 @@ export class RoomManager {
       if (removed) {
         this.broadcastRoomState(room);
       }
+      return;
+    }
+
+    if (
+      session.isHostOnly &&
+      room.hostOnlyAccount &&
+      room.hostOnlyAccount.client === session.client
+    ) {
+      room.hostOnlyAccount.client = null;
+      room.lastActivityAt = Date.now();
       return;
     }
 
@@ -564,7 +682,12 @@ export class RoomManager {
     session: ClientSession,
     fn: (room: RoomRecord, playerId: string) => void
   ): void {
-    if (!session.roomCode || !session.playerId || session.spectatorMode) {
+    if (
+      !session.roomCode ||
+      !session.playerId ||
+      session.spectatorMode ||
+      session.isHostOnly
+    ) {
       throw new Error('Aksi ini hanya tersedia untuk pemain di dalam room.');
     }
     const room = this.rooms.get(session.roomCode);
@@ -575,10 +698,22 @@ export class RoomManager {
     fn(room, session.playerId);
   }
 
-  private assertHost(room: RoomRecord, playerId: string): void {
-    if (room.state.hostId !== playerId) {
+  private withHostRoom(
+    session: ClientSession,
+    fn: (room: RoomRecord, actorId: string) => void
+  ): void {
+    if (!session.roomCode || !session.playerId || session.spectatorMode) {
+      throw new Error('Kamu belum tergabung sebagai Host di room mana pun.');
+    }
+    const room = this.rooms.get(session.roomCode);
+    if (!room) {
+      throw new Error('Room tidak ditemukan.');
+    }
+    if (room.state.hostId !== session.playerId) {
       throw new Error('Aksi ini hanya dapat dilakukan oleh Host room.');
     }
+    room.lastActivityAt = Date.now();
+    fn(room, session.playerId);
   }
 
   private sendError(client: WsClient, message: string): void {
@@ -598,20 +733,36 @@ export class RoomManager {
       });
     }
 
-    // 2. Kirim state sesuai hak akses ke penonton publik vs juri lomba
+    // 2. Hitung state Juri sekali bila ada Host/Juri (non-playing) atau Juri spectator
+    let cachedJudgeState: ReturnType<typeof getJudgeGameState> | null = null;
+    const ensureJudgeState = () => {
+      if (!cachedJudgeState) {
+        cachedJudgeState = getJudgeGameState(room.state);
+        cachedJudgeState.spectatorCount = spectatorCount;
+      }
+      return cachedJudgeState;
+    };
+
+    if (room.hostOnlyAccount?.client) {
+      const hostJudgeState = {
+        ...ensureJudgeState(),
+        isHostViewer: true,
+      };
+      room.hostOnlyAccount.client.sendJson({
+        type: 'state_update',
+        state: hostJudgeState,
+      });
+    }
+
+    // 3. Kirim state sesuai hak akses ke penonton publik vs juri lomba
     if (room.spectators.size > 0) {
       let cachedPublicState: ReturnType<typeof getPublicGameStateForPlayer> | null = null;
-      let cachedJudgeState: ReturnType<typeof getJudgeGameState> | null = null;
 
       for (const spec of room.spectators.values()) {
         if (spec.mode === 'judge') {
-          if (!cachedJudgeState) {
-            cachedJudgeState = getJudgeGameState(room.state);
-            cachedJudgeState.spectatorCount = spectatorCount;
-          }
           spec.client.sendJson({
             type: 'state_update',
-            state: cachedJudgeState,
+            state: ensureJudgeState(),
           });
         } else {
           if (!cachedPublicState) {
