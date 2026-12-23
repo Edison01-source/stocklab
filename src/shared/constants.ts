@@ -97,9 +97,9 @@ export const ACTION_METADATA: Record<
   },
   quickbuy: {
     title: 'Quickbuy',
-    shortDesc: 'Ambil & simpan 2 kartu lain; skip sisa giliran aksi',
+    shortDesc: 'Ambil & simpan 2 kartu lain (bebas fee); skip sisa giliran',
     fullDesc:
-      'Buang kartu ini untuk langsung mengambil dan menyimpan 2 kartu lain di bursa sebagai saham. Pemain di-skip dari sisa giliran pada Fase Bursa minggu ini.',
+      'Buang kartu ini untuk langsung mengambil dan menyimpan 2 kartu lain di bursa sebagai saham tanpa mengaktifkan efek kartu aksi (kartu Trading Fee bebas biaya saat diambil lewat Quickbuy). Pemain di-skip dari sisa giliran pada Fase Bursa minggu ini.',
   },
   trading_fee: {
     title: 'Trading Fee',

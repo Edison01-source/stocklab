@@ -436,21 +436,6 @@ function resolveBiddingPhase(state: GameState): void {
   );
 }
 
-export function calculateQuickbuyFee(
-  player: PlayerState,
-  pickedCards: MarketCard[]
-): number {
-  const tempShares = { ...player.shares };
-  let totalFee = 0;
-  for (const c of pickedCards) {
-    tempShares[c.sector] += 1;
-    if (c.action === 'trading_fee') {
-      totalFee += tempShares[c.sector];
-    }
-  }
-  return totalFee;
-}
-
 export function getValidAkuisisiTargets(
   state: GameState,
   actorId: string
@@ -693,17 +678,8 @@ function executeActionCard(
         throw new Error('Salah satu kartu pilihan Quickbuy tidak ditemukan di bursa.');
       }
 
-      let totalFee = calculateQuickbuyFee(player, [c1, c2]);
-      if (player.coins < totalFee) {
-        if (player.debts < MAX_DEBTS_PER_PLAYER) {
-          throw new Error(
-            `Koin tidak cukup untuk biaya Trading Fee pada kartu pilihan Quickbuy (${totalFee} koin). Ambil Utang dulu.`
-          );
-        }
-        totalFee = player.coins;
-      }
-
-      // Hapus Quickbuy + 2 kartu yang diambil
+      // Kartu yang diambil melalui Quickbuy langsung disimpan sebagai saham
+      // tanpa mengaktifkan efek kartu aksi (termasuk bebas biaya Trading Fee).
       state.marketCards = state.marketCards.filter(
         (c) => c.id !== card.id && c.id !== id1 && c.id !== id2
       );
@@ -711,14 +687,11 @@ function executeActionCard(
 
       player.shares[c1.sector] += 1;
       player.shares[c2.sector] += 1;
-      if (totalFee > 0) {
-        player.coins -= totalFee;
-      }
       player.isSkippedThisActionPhase = true;
 
       pushLog(
         state,
-        `${player.name} menggunakan Quickbuy: langsung mengambil ${getAssetDisplayName(c1.sector)} & ${getAssetDisplayName(c2.sector)}${totalFee > 0 ? ` (bayar Trading Fee ${totalFee} koin)` : ''}, lalu skip sisa Fase Bursa.`,
+        `${player.name} menggunakan Quickbuy: langsung menyimpan ${getAssetDisplayName(c1.sector)} & ${getAssetDisplayName(c2.sector)} (bebas efek kartu aksi), lalu skip sisa Fase Bursa.`,
         'special'
       );
       break;

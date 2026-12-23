@@ -272,7 +272,7 @@ describe('5 Kartu Aksi & Utang Rules', () => {
     assert.equal(getSectorPrice(state, 'konsumer'), 4);
   });
 
-  it('Quickbuy discards itself, saves 2 other cards, charges Trading Fee if picked, and skips rest of action phase', () => {
+  it('Quickbuy discards itself, saves 2 other cards WITHOUT triggering Trading Fee cost, and skips rest of action phase', () => {
     const { state } = makeStarted3PlayerGame();
     const [a, b, c] = state.turnOrder;
     submitBid(state, a, 3);
@@ -297,9 +297,9 @@ describe('5 Kartu Aksi & Utang Rules', () => {
       quickbuyCardIds: ['c_1', 'c_2'],
     });
 
-    // Dapat 2 Tambang, dan karena c_2 adalah trading_fee saat sudah punya 2 Tambang, bayar 2 koin
+    // Dapat 2 Tambang, dan meski c_2 adalah trading_fee, Quickbuy TIDAK memicu biaya fee (0 koin terpotong!)
     assert.equal(playerA.shares.tambang, 2);
-    assert.equal(playerA.coins, coinsBefore - 2);
+    assert.equal(playerA.coins, coinsBefore);
     assert.equal(playerA.isSkippedThisActionPhase, true);
     assert.equal(state.marketCards.length, 3);
 

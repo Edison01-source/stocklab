@@ -560,31 +560,17 @@ export function renderCardDecisionModal(container, state, metadata, card, modalS
     const otherCards = state.marketCards.filter((c) => c.id !== card.id);
     const picked = modalState.quickbuyCardIds ?? [];
 
-    // Hitung estimasi Trading Fee untuk kartu terpilih
-    const tempShares = { ...myPlayer.shares };
-    let estFee = 0;
-    for (const pid of picked) {
-      const c = otherCards.find((x) => x.id === pid);
-      if (c) {
-        tempShares[c.sector] += 1;
-        if (c.action === 'trading_fee') estFee += tempShares[c.sector];
-      }
-    }
-
     if (otherCards.length < 2) {
       canExecuteAction = false;
       actionDisabledReason = 'Butuh minimal 2 kartu lain di meja bursa untuk memakai Quickbuy.';
     } else if (picked.length !== 2) {
       canExecuteAction = false;
       actionDisabledReason = `Pilih tepat 2 kartu lain di bawah (${picked.length}/2 dipilih).`;
-    } else if (estFee > me.coins && me.debts < me.maxDebts) {
-      canExecuteAction = false;
-      actionDisabledReason = `Koin tidak cukup untuk biaya Trading Fee (${estFee} koin). Ambil Utang dulu atau pilih kartu lain.`;
     }
 
     actionControlHtml = `
       <p class="muted-text" style="font-size:0.84rem;">
-        Pilih <strong>2 kartu lain</strong> di meja untuk langsung disimpan sebagai saham. Giliranmu selanjutnya di Fase Bursa ini akan di-skip.
+        Pilih <strong>2 kartu lain</strong> di meja untuk langsung disimpan sebagai saham <strong>tanpa mengaktifkan efek kartu aksi</strong> (termasuk bebas biaya Trading Fee). Giliranmu selanjutnya di Fase Bursa ini akan di-skip.
       </p>
       <div class="option-grid">
         ${otherCards
@@ -601,18 +587,13 @@ export function renderCardDecisionModal(container, state, metadata, card, modalS
                 </div>
                 <div style="font-size:0.78rem; color:var(--ink-secondary);">
                   ${esc(actionsMeta[c.action]?.title ?? c.action)}
-                  ${c.action === 'trading_fee' ? ' (Kena Trading Fee!)' : ''}
+                  ${c.action === 'trading_fee' ? ' · Bebas fee via Quickbuy' : ''}
                 </div>
               </button>
             `;
           })
           .join('')}
       </div>
-      ${
-        estFee > 0
-          ? `<p style="margin-top:8px; font-size:0.82rem; color:var(--red); font-weight:600;">Estimasi biaya Trading Fee dari pilihanmu: ${estFee} koin</p>`
-          : ''
-      }
     `;
   } else if (card.action === 'trading_fee') {
     const ownedAssets = ASSET_IDS.filter((a) => (myPlayer.shares[a] ?? 0) > 0);

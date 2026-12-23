@@ -12,7 +12,6 @@ import type {
   SellOrderPayload,
 } from '../shared/types.ts';
 import {
-  calculateQuickbuyFee,
   getAssetPrice,
   getSectorPrice,
   getValidAkuisisiTargets,
@@ -107,22 +106,18 @@ export function runBotActionTurn(state: GameState, bot: PlayerState): void {
     }
   }
 
-  // 3. Cek Quickbuy bila masih ada >= 2 kartu lain yang bagus & terjangkau
+  // 3. Cek Quickbuy bila masih ada >= 2 kartu lain (kartu Trading Fee bebas biaya via Quickbuy!)
   const quickbuyCard = cards.find((c) => c.action === 'quickbuy');
   if (quickbuyCard && cards.length >= 3 && Math.random() < 0.45) {
     const others = cards
       .filter((c) => c.id !== quickbuyCard.id)
       .sort((a, b) => getAssetPrice(state, b.sector) - getAssetPrice(state, a.sector));
-    const chosen: [typeof others[0], typeof others[1]] = [others[0], others[1]];
-    const fee = calculateQuickbuyFee(bot, chosen);
-    if (bot.coins >= fee) {
-      playActionTurn(state, bot.id, {
-        cardId: quickbuyCard.id,
-        mode: 'use_action',
-        quickbuyCardIds: [chosen[0].id, chosen[1].id],
-      });
-      return;
-    }
+    playActionTurn(state, bot.id, {
+      cardId: quickbuyCard.id,
+      mode: 'use_action',
+      quickbuyCardIds: [others[0].id, others[1].id],
+    });
+    return;
   }
 
   // 4. Cek Rumor (+2 di 1 sektor atau +1 di 2 sektor milik bot)
