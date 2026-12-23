@@ -15,6 +15,11 @@ import {
   renderJudgeAuditPanel,
 } from './judgeView.js';
 import { renderLobbyView, renderRulesModal } from './lobby.js';
+import {
+  refreshTimerDom,
+  startTimerTicker,
+  syncTimerSnapshot,
+} from './timerUi.js';
 import { showToast } from './utils.js';
 
 const SESSION_KEY = 'stocklab_session_v1';
@@ -186,6 +191,8 @@ function connectWebSocket() {
 }
 
 function handleStateUpdate(nextState) {
+  syncTimerSnapshot(nextState.timer);
+
   const key = `${nextState.week}_${nextState.phase}`;
   if (key !== uiDraft.lastPhaseWeekKey) {
     uiDraft.lastPhaseWeekKey = key;
@@ -194,10 +201,12 @@ function handleStateUpdate(nextState) {
     closeActionModal();
   }
 
-  // Jika kartu yang sedang dibuka di modal sudah tidak ada di bursa, tutup modal
+  // Jika giliran berpindah atau kartu di modal sudah tidak ada di bursa, tutup modal
   if (
     uiDraft.openCardId &&
-    !nextState.marketCards.some((c) => c.id === uiDraft.openCardId)
+    (nextState.phase !== 'action' ||
+      nextState.activePlayerId !== nextState.me?.id ||
+      !nextState.marketCards.some((c) => c.id === uiDraft.openCardId))
   ) {
     closeActionModal();
   }
@@ -257,6 +266,7 @@ function renderOpenActionModal() {
       },
     }
   );
+  refreshTimerDom();
 }
 
 function closeActionModal() {
@@ -265,8 +275,14 @@ function closeActionModal() {
   els.actionModalBackdrop.classList.add('hidden');
 }
 
+function togglePauseTimer() {
+  if (!currentState?.timer?.active) return;
+  sendWs(currentState.timer.paused ? 'resume_timer' : 'pause_timer');
+}
+
 function renderAll() {
   if (!currentState) {
+    syncTimerSnapshot(null);
     els.viewEntry.classList.remove('hidden');
     els.viewLobby.classList.add('hidden');
     els.viewGame.classList.add('hidden');
@@ -289,6 +305,7 @@ function renderAll() {
       onAddBot: () => sendWs('add_bot'),
       onRemovePlayer: (targetPlayerId) =>
         sendWs('remove_player', { targetPlayerId }),
+      onUpdateTimerConfig: (cfg) => sendWs('update_timer_config', cfg),
       onStartGame: () => sendWs('start_game'),
     });
     return;
@@ -309,6 +326,7 @@ function renderAll() {
           uiDraft.projectorShield = !uiDraft.projectorShield;
           renderAll();
         },
+        onTogglePauseTimer: togglePauseTimer,
         onAdvanceEconomy: () => sendWs('confirm_economy', { forceByHost: true }),
         onRestartLobby: () => sendWs('restart_lobby'),
         onOpenRules: openRulesModal,
@@ -334,6 +352,7 @@ function renderAll() {
     );
     renderPlayersPanel(els.playersPanel, sidebarState);
     renderLogPanel(els.logPanel, sidebarState);
+    refreshTimerDom();
     return;
   }
 
@@ -348,6 +367,7 @@ function renderAll() {
       uiDraft.hideCoins = !uiDraft.hideCoins;
       renderAll();
     },
+    onTogglePauseTimer: togglePauseTimer,
     onTakeDebt: () => {
       const me = currentState.me;
       if (!me) return;
@@ -379,9 +399,12 @@ function renderAll() {
   if (uiDraft.openCardId) {
     renderOpenActionModal();
   }
+  refreshTimerDom();
 }
 
 async function bootstrap() {
+  startTimerTicker();
+
   // Baca ?room=XXXX dari URL agar teman yang klik link langsung terisi kode room-nya
   const urlParams = new URLSearchParams(window.location.search);
   const roomFromUrl = urlParams.get('room');

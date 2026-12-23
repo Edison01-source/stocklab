@@ -11,6 +11,8 @@ import {
   PLAYER_AVATAR_COLORS,
   SECTOR_CONFIGS,
   SECTOR_IDS,
+  TIMER_PRESET_META,
+  cloneTimerPreset,
   createEconomyDeck,
   createMarketDeck,
 } from '../shared/constants.ts';
@@ -36,6 +38,8 @@ import type {
   PublicSectorView,
   SectorId,
   SellOrderPayload,
+  TimerConfig,
+  TimerPresetId,
 } from '../shared/types.ts';
 
 export type RngFn = () => number;
@@ -138,13 +142,98 @@ export interface HostAccountInfo {
   isPlaying: boolean;
 }
 
+function clampInt(value: unknown, fallback: number, min: number, max: number): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(num)));
+}
+
+export function sanitizeTimerConfig(
+  current: TimerConfig,
+  patch: Partial<TimerConfig>
+): TimerConfig {
+  const preset = patch.preset;
+  if (
+    preset === 'standard' ||
+    preset === 'blitz' ||
+    preset === 'relaxed' ||
+    preset === 'off'
+  ) {
+    return cloneTimerPreset(preset);
+  }
+
+  const enabled =
+    patch.enabled !== undefined ? Boolean(patch.enabled) : true;
+  if (!enabled) {
+    return cloneTimerPreset('off');
+  }
+
+  const orderDrawSec = clampInt(patch.orderDrawSec, current.orderDrawSec, 3, 120);
+  const biddingSec = clampInt(patch.biddingSec, current.biddingSec, 3, 120);
+  const actionSec = clampInt(patch.actionSec, current.actionSec, 3, 120);
+  const sellSec = clampInt(patch.sellSec, current.sellSec, 3, 120);
+  const economySec = clampInt(patch.economySec, current.economySec, 5, 120);
+  const economyReadLockSec = clampInt(
+    patch.economyReadLockSec,
+    current.economyReadLockSec,
+    0,
+    Math.min(30, economySec)
+  );
+
+  // Deteksi otomatis bila cocok dengan salah satu preset bawaan
+  const presetKeys: Array<Exclude<TimerPresetId, 'custom' | 'off'>> = [
+    'standard',
+    'blitz',
+    'relaxed',
+  ];
+  for (const key of presetKeys) {
+    const ref = TIMER_PRESET_META[key].config;
+    if (
+      ref.orderDrawSec === orderDrawSec &&
+      ref.biddingSec === biddingSec &&
+      ref.actionSec === actionSec &&
+      ref.sellSec === sellSec &&
+      ref.economySec === economySec &&
+      ref.economyReadLockSec === economyReadLockSec
+    ) {
+      return { ...ref };
+    }
+  }
+
+  return {
+    enabled: true,
+    preset: 'custom',
+    orderDrawSec,
+    biddingSec,
+    actionSec,
+    sellSec,
+    economySec,
+    economyReadLockSec,
+  };
+}
+
+export function updateTimerConfig(
+  state: GameState,
+  patch: Partial<TimerConfig>
+): TimerConfig {
+  if (state.phase !== 'lobby') {
+    throw new Error('Pengaturan timer hanya dapat diubah saat berada di Lobby.');
+  }
+  state.timerConfig = sanitizeTimerConfig(state.timerConfig, patch);
+  return { ...state.timerConfig };
+}
+
 export function createInitialGameState(
   roomCode: string,
   hostName: string,
-  options?: { hostOnly?: boolean }
+  options?: { hostOnly?: boolean; timerConfig?: Partial<TimerConfig> }
 ): { state: GameState; host: PlayerState | null; hostAccount: HostAccountInfo } {
   const hostOnly = Boolean(options?.hostOnly);
   const cleanHostName = hostName.trim().slice(0, 20) || 'Host';
+  const baseTimer = cloneTimerPreset('standard');
+  const timerConfig = options?.timerConfig
+    ? sanitizeTimerConfig(baseTimer, options.timerConfig)
+    : baseTimer;
 
   if (hostOnly) {
     const hostId = `host_${crypto.randomBytes(5).toString('hex')}`;
@@ -157,6 +246,7 @@ export function createInitialGameState(
       phase: 'lobby',
       week: 0,
       maxWeeks: MAX_WEEKS,
+      timerConfig,
       sectorOrder: [...SECTOR_IDS],
       sectorTrackIndices: {
         keuangan: SECTOR_CONFIGS.keuangan.startIndex,
@@ -206,6 +296,7 @@ export function createInitialGameState(
     phase: 'lobby',
     week: 0,
     maxWeeks: MAX_WEEKS,
+    timerConfig,
     sectorOrder: [...SECTOR_IDS],
     sectorTrackIndices: {
       keuangan: SECTOR_CONFIGS.keuangan.startIndex,
@@ -364,6 +455,20 @@ export function startGame(state: GameState, rng: RngFn = Math.random): void {
     `Permainan dimulai! Susunan papan: ${SECTOR_CONFIGS[state.sectorOrder[0]].name} · ${SECTOR_CONFIGS[leftRek].name} · [Reksadana] · ${SECTOR_CONFIGS[rightRek].name} · ${SECTOR_CONFIGS[state.sectorOrder[3]].name}.`,
     'special'
   );
+  if (state.timerConfig.enabled) {
+    const tc = state.timerConfig;
+    const presetLabel =
+      tc.preset === 'custom'
+        ? 'Custom'
+        : TIMER_PRESET_META[tc.preset].label;
+    pushLog(
+      state,
+      `Timer aktif (${presetLabel}): Urutan ${tc.orderDrawSec} dtk · Bidding ${tc.biddingSec} dtk · Aksi ${tc.actionSec} dtk/giliran · Jual ${tc.sellSec} dtk · Ekonomi ${tc.economySec} dtk (kunci baca ${tc.economyReadLockSec} dtk).`,
+      'neutral'
+    );
+  } else {
+    pushLog(state, 'Mode Tanpa Timer aktif (waktu bebas).', 'neutral');
+  }
   pushLog(
     state,
     `Pilih Kartu Urutan (1–${state.players.length}) dimulai! Setiap pemain memilih 1 kartu tertutup untuk menentukan urutan tie-breaker Bidding Minggu 1.`,
@@ -1682,6 +1787,8 @@ export function getPublicGameStateForPlayer(
     phase: state.phase,
     week: state.week,
     maxWeeks: state.maxWeeks,
+    timerConfig: { ...state.timerConfig },
+    timer: null,
     sectorOrder: [...state.sectorOrder],
     sectors,
     reksadanaPrice: getReksadanaPrice(state),
@@ -1725,6 +1832,163 @@ export function getPublicGameStateForPlayer(
     finalStandings: state.finalStandings,
     spectatorCount: 0,
   };
+}
+
+/**
+ * Timeout Fase Pilih Kartu Urutan:
+ * Pemain yang belum memilih otomatis mendapat 1 kartu tertutup acak yang tersisa.
+ */
+export function handleOrderDrawTimeout(
+  state: GameState,
+  rng: RngFn = Math.random
+): boolean {
+  if (state.phase !== 'order_draw') return false;
+  const pickedIds = new Set(
+    state.orderDrawSlots
+      .map((s) => s.pickedByPlayerId)
+      .filter((id): id is string => id !== null)
+  );
+  const pendingPlayers = state.players.filter((p) => !pickedIds.has(p.id));
+  if (pendingPlayers.length === 0) return false;
+
+  const openSlotIndices = shuffle(
+    state.orderDrawSlots
+      .filter((s) => s.pickedByPlayerId === null)
+      .map((s) => s.slotIndex),
+    rng
+  );
+
+  for (let i = 0; i < pendingPlayers.length; i++) {
+    const p = pendingPlayers[i];
+    const slotIndex = openSlotIndices[i];
+    if (slotIndex === undefined) break;
+    pushLog(
+      state,
+      `⏱ Waktu Pilih Urutan habis! ${p.name} otomatis memilih kartu urutan acak.`,
+      'warn'
+    );
+    pickOrderCard(state, p.id, slotIndex);
+  }
+  return true;
+}
+
+/**
+ * Timeout Fase Bidding:
+ * Pemain yang belum bid otomatis bid minimal (1 koin). Bila koin 0 dan jatah utang masih ada,
+ * sistem otomatis mengambil 1 Utang lalu bid 1 koin; bila utang sudah 5/5, bid 0 (darurat).
+ */
+export function handleBiddingTimeout(state: GameState): boolean {
+  if (state.phase !== 'bidding') return false;
+  const pendingPlayers = state.players.filter((p) => p.currentBid === null);
+  if (pendingPlayers.length === 0) return false;
+
+  for (const p of pendingPlayers) {
+    if (state.phase !== 'bidding') break;
+    let bidAmount = 1;
+    if (p.coins < 1) {
+      if (p.debts < MAX_DEBTS_PER_PLAYER) {
+        takeDebt(state, p.id);
+        pushLog(
+          state,
+          `⏱ Waktu Bidding habis! ${p.name} koin kosong sehingga otomatis mengambil Utang & bid 1 koin.`,
+          'warn'
+        );
+      } else {
+        bidAmount = 0;
+        pushLog(
+          state,
+          `⏱ Waktu Bidding habis! ${p.name} otomatis bid 0 koin (kondisi darurat utang penuh).`,
+          'warn'
+        );
+      }
+    } else {
+      pushLog(
+        state,
+        `⏱ Waktu Bidding habis! ${p.name} otomatis bid minimal 1 koin.`,
+        'warn'
+      );
+    }
+    submitBid(state, p.id, bidAmount);
+  }
+  return true;
+}
+
+/**
+ * Timeout Giliran Fase Bursa / Aksi:
+ * Pemain aktif otomatis mengambil & menyimpan 1 kartu saham teraman/pertama di meja
+ * (prioritas kartu non-Trading Fee agar 0 biaya; bila semua Trading Fee, pilih fee terendah).
+ */
+export function handleActionTurnTimeout(state: GameState): boolean {
+  if (state.phase !== 'action') return false;
+  const activeId = getActivePlayerId(state);
+  if (!activeId || state.marketCards.length === 0) return false;
+
+  const player = getPlayerOrThrow(state, activeId);
+  let chosen = state.marketCards.find((c) => c.action !== 'trading_fee') ?? null;
+
+  if (!chosen) {
+    let bestCard = state.marketCards[0];
+    let bestFee = player.shares[bestCard.sector] + 1;
+    for (const card of state.marketCards) {
+      const fee = player.shares[card.sector] + 1;
+      if (fee < bestFee) {
+        bestFee = fee;
+        bestCard = card;
+      }
+    }
+    chosen = bestCard;
+    while (player.coins < bestFee && player.debts < MAX_DEBTS_PER_PLAYER) {
+      takeDebt(state, player.id);
+    }
+  }
+
+  pushLog(
+    state,
+    `⏱ Waktu giliran habis! ${player.name} otomatis mengambil & menyimpan 1 saham ${getAssetDisplayName(chosen.sector)}.`,
+    'warn'
+  );
+  playActionTurn(state, activeId, { cardId: chosen.id, mode: 'keep' });
+  return true;
+}
+
+/**
+ * Timeout Fase Jual:
+ * Pemain yang belum konfirmasi otomatis menahan seluruh sahamnya (tidak menjual).
+ */
+export function handleSellTimeout(state: GameState): boolean {
+  if (state.phase !== 'sell') return false;
+  const pendingPlayers = state.players.filter((p) => !p.hasConfirmedSell);
+  if (pendingPlayers.length === 0) return false;
+
+  for (const p of pendingPlayers) {
+    if (state.phase !== 'sell') break;
+    pushLog(
+      state,
+      `⏱ Waktu Fase Jual habis! ${p.name} otomatis menahan semua saham.`,
+      'warn'
+    );
+    submitSellOrder(state, p.id, {});
+  }
+  return true;
+}
+
+/**
+ * Timeout Fase Ekonomi:
+ * Setelah waktu membaca habis, otomatis melanjutkan ke minggu berikutnya (atau Klasemen Akhir).
+ */
+export function handleEconomyTimeout(state: GameState): boolean {
+  if (state.phase !== 'economy' || !state.lastEconomySummary) return false;
+  const nextLabel =
+    state.week >= state.maxWeeks
+      ? 'Klasemen Akhir'
+      : `Minggu ${state.week + 1}`;
+  pushLog(
+    state,
+    `⏱ Waktu Fase Ekonomi selesai — otomatis lanjut ke ${nextLabel}.`,
+    'special'
+  );
+  advanceAfterEconomy(state);
+  return true;
 }
 
 /**

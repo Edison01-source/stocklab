@@ -1,3 +1,4 @@
+import { renderTimerPillHtml } from './timerUi.js';
 import {
   ASSET_COLORS,
   ASSET_SHORT,
@@ -13,6 +14,7 @@ export function renderTopBar(container, state, uiState, handlers) {
     (state.phase === 'bidding' || state.phase === 'action' || state.phase === 'sell');
 
   const coinDisplay = uiState.hideCoins ? '•••' : `${me?.coins ?? 0} Koin`;
+  const timerHtml = renderTimerPillHtml(state.timer, Boolean(me?.isHost));
 
   container.innerHTML = `
     <div class="topbar-left">
@@ -24,6 +26,8 @@ export function renderTopBar(container, state, uiState, handlers) {
         </div>
       </div>
     </div>
+
+    ${timerHtml}
 
     ${
       me
@@ -60,6 +64,9 @@ export function renderTopBar(container, state, uiState, handlers) {
   container.querySelector('#btn-toggle-hide-coins')?.addEventListener('click', handlers.onToggleHideCoins);
   container.querySelector('#btn-take-debt')?.addEventListener('click', handlers.onTakeDebt);
   container.querySelector('#btn-rules-game')?.addEventListener('click', handlers.onOpenRules);
+  container
+    .querySelector('#btn-toggle-pause-timer')
+    ?.addEventListener('click', handlers.onTogglePauseTimer);
 }
 
 export function renderPriceBoard(container, state) {

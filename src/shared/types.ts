@@ -173,6 +173,35 @@ export interface FinalStanding {
   finalScore: number;
 }
 
+export type TimerPresetId = 'standard' | 'blitz' | 'relaxed' | 'custom' | 'off';
+
+export interface TimerConfig {
+  enabled: boolean;
+  preset: TimerPresetId;
+  orderDrawSec: number;
+  biddingSec: number;
+  actionSec: number;
+  sellSec: number;
+  economySec: number;
+  economyReadLockSec: number;
+}
+
+export interface PublicPhaseTimer {
+  enabled: boolean;
+  active: boolean;
+  phase: GamePhase;
+  turnKey: string;
+  label: string;
+  durationMs: number;
+  startedAt: number | null;
+  endsAt: number | null;
+  actionUnlockedAt: number | null;
+  remainingMs: number;
+  readLockRemainingMs: number;
+  paused: boolean;
+  serverNow: number;
+}
+
 export interface GameState {
   roomCode: string;
   hostId: string;
@@ -181,6 +210,7 @@ export interface GameState {
   phase: GamePhase;
   week: number;
   maxWeeks: number;
+  timerConfig: TimerConfig;
   sectorOrder: SectorId[];
   sectorTrackIndices: Record<SectorId, number>;
   players: PlayerState[];
@@ -264,6 +294,8 @@ export interface PublicGameState {
   phase: GamePhase;
   week: number;
   maxWeeks: number;
+  timerConfig: TimerConfig;
+  timer: PublicPhaseTimer | null;
   sectorOrder: SectorId[];
   sectors: Record<SectorId, PublicSectorView>;
   reksadanaPrice: number;

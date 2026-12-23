@@ -15,12 +15,18 @@ import {
   getPublicGameStateForPlayer,
   getReksadanaPrice,
   getSectorPrice,
+  handleActionTurnTimeout,
+  handleBiddingTimeout,
+  handleEconomyTimeout,
+  handleOrderDrawTimeout,
+  handleSellTimeout,
   pickOrderCard,
   playActionTurn,
   startGame,
   submitBid,
   submitSellOrder,
   takeDebt,
+  updateTimerConfig,
 } from '../server/engine.ts';
 
 function makeDeterministicRng(seed = 42): () => number {
@@ -664,3 +670,117 @@ describe('Full 6-Week End-to-End Game Simulation', () => {
     assert.equal(s0.finalScore, s0.cashCoins + s0.portfolioValue - s0.debtPenalty);
   });
 });
+
+describe('Phase Timer Config & Auto-Timeout Rules', () => {
+  it('defaults to Standard preset, supports Blitz/Relaxed/Custom/Off in lobby, and blocks changes mid-game', () => {
+    const { state } = createInitialGameState('TMR1', 'Host');
+    assert.equal(state.timerConfig.enabled, true);
+    assert.equal(state.timerConfig.preset, 'standard');
+    assert.equal(state.timerConfig.biddingSec, 15);
+    assert.equal(state.timerConfig.actionSec, 15);
+    assert.equal(state.timerConfig.sellSec, 12);
+    assert.equal(state.timerConfig.economySec, 20);
+    assert.equal(state.timerConfig.economyReadLockSec, 5);
+
+    // Switch to Blitz (5 / 7 / 5 / 20 dtk)
+    updateTimerConfig(state, { preset: 'blitz' });
+    assert.equal(state.timerConfig.preset, 'blitz');
+    assert.equal(state.timerConfig.biddingSec, 5);
+    assert.equal(state.timerConfig.actionSec, 7);
+    assert.equal(state.timerConfig.sellSec, 5);
+    assert.equal(state.timerConfig.economySec, 20);
+    assert.equal(state.timerConfig.economyReadLockSec, 5);
+
+    // Custom values & clamping
+    updateTimerConfig(state, {
+      preset: 'custom',
+      orderDrawSec: 1, // clamp -> 3
+      biddingSec: 18,
+      actionSec: 11,
+      sellSec: 9,
+      economySec: 16,
+      economyReadLockSec: 99, // clamp -> min(30, 16) = 16
+    });
+    assert.equal(state.timerConfig.preset, 'custom');
+    assert.equal(state.timerConfig.orderDrawSec, 3);
+    assert.equal(state.timerConfig.biddingSec, 18);
+    assert.equal(state.timerConfig.economyReadLockSec, 16);
+
+    // Off preset
+    updateTimerConfig(state, { preset: 'off' });
+    assert.equal(state.timerConfig.enabled, false);
+    assert.equal(state.timerConfig.preset, 'off');
+
+    // Mulai game -> tidak boleh ubah timer saat sudah jalan
+    addPlayerToLobby(state, 'Budi');
+    addPlayerToLobby(state, 'Citra');
+    startGame(state, makeDeterministicRng(5));
+    assert.throws(
+      () => updateTimerConfig(state, { preset: 'blitz' }),
+      /hanya dapat diubah saat berada di Lobby/
+    );
+  });
+
+  it('auto-resolves order_draw, bidding (including 0-coin debt & emergency), action (safest card first), sell, and economy timeouts', () => {
+    const { state } = createInitialGameState('TMR2', 'Alice');
+    addPlayerToLobby(state, 'Bob');
+    addPlayerToLobby(state, 'Charlie');
+    const rng = makeDeterministicRng(12);
+    startGame(state, rng);
+
+    // 1. Order draw timeout -> semua belum pilih, otomatis terisi & lanjut bidding
+    assert.equal(state.phase, 'order_draw');
+    assert.equal(handleOrderDrawTimeout(state, rng), true);
+    assert.equal(state.phase, 'bidding');
+    assert.equal(state.initialOrderResults.length, 3);
+
+    // 2. Bidding timeout: Alice punya 15 koin, Bob punya 0 koin & 0 utang (otomatis utang + bid 1), Charlie punya 0 koin & 5 utang (darurat bid 0)
+    const [alice, bob, charlie] = state.players;
+    bob.coins = 0;
+    bob.debts = 0;
+    charlie.coins = 0;
+    charlie.debts = 5;
+
+    assert.equal(handleBiddingTimeout(state), true);
+    assert.equal(state.phase, 'action');
+    assert.equal(alice.coins, 14, 'Alice otomatis bid 1 koin');
+    assert.equal(bob.debts, 1, 'Bob otomatis ambil 1 utang (+10) lalu bid 1');
+    assert.equal(bob.coins, 9);
+    assert.equal(charlie.coins, 0, 'Charlie darurat bid 0 karena utang sudah 5/5');
+
+    // 3. Action timeout: prioritaskan kartu non-Trading Fee walaupun kartu indeks 0 adalah Trading Fee
+    const activeId = getActivePlayerId(state)!;
+    const activePlayer = state.players.find((p) => p.id === activeId)!;
+    const coinsBefore = activePlayer.coins;
+    state.marketCards = [
+      { id: 'tf_first', sector: 'keuangan', action: 'trading_fee' },
+      { id: 'safe_second', sector: 'konsumer', action: 'rumor' },
+    ];
+    assert.equal(handleActionTurnTimeout(state), true);
+    assert.equal(activePlayer.shares.konsumer, 1, 'Otomatis simpan kartu non-Trading Fee teraman');
+    assert.equal(activePlayer.shares.keuangan, 0);
+    assert.equal(activePlayer.coins, coinsBefore, '0 koin terpotong karena menghindari Trading Fee');
+
+    // Sisa hanya 1 kartu Trading Fee -> ambil dengan biaya minimum (auto-utang bila koin kurang)
+    const nextId = getActivePlayerId(state)!;
+    const nextPlayer = state.players.find((p) => p.id === nextId)!;
+    nextPlayer.coins = 0;
+    nextPlayer.debts = 0;
+    assert.equal(handleActionTurnTimeout(state), true);
+    assert.equal(nextPlayer.shares.keuangan, 1);
+    assert.equal(nextPlayer.debts, 1, 'Otomatis ambil utang agar mampu bayar Trading Fee');
+    assert.equal(nextPlayer.coins, 9, '10 koin utang - 1 koin Trading Fee = 9');
+    assert.equal(state.phase, 'sell', 'Kartu habis -> otomatis masuk Fase Jual');
+
+    // 4. Sell timeout -> tahan semua saham & masuk Fase Ekonomi
+    assert.equal(handleSellTimeout(state), true);
+    assert.equal(state.phase, 'economy');
+    assert.ok(state.lastEconomySummary);
+
+    // 5. Economy timeout -> otomatis lanjut ke Minggu 2 Bidding
+    assert.equal(handleEconomyTimeout(state), true);
+    assert.equal(state.phase, 'bidding');
+    assert.equal(state.week, 2);
+  });
+});
+

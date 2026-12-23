@@ -1,3 +1,4 @@
+import { getLiveTimerValues, renderModalTimerBadgeHtml } from './timerUi.js';
 import {
   ASSET_COLORS,
   ASSET_NAMES,
@@ -799,9 +800,12 @@ export function renderCardDecisionModal(container, state, metadata, card, modalS
   container.innerHTML = `
     <div class="modal-header">
       <div>
-        <span class="share-chip" style="background:${ASSET_COLORS[card.sector]}; margin-bottom:6px; display:inline-block;">
-          ${esc(ASSET_NAMES[card.sector])} · Harga ${getAssetPrice(state, card.sector)}
-        </span>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
+          <span class="share-chip" style="background:${ASSET_COLORS[card.sector]}; display:inline-block;">
+            ${esc(ASSET_NAMES[card.sector])} · Harga ${getAssetPrice(state, card.sector)}
+          </span>
+          ${renderModalTimerBadgeHtml()}
+        </div>
         <h2>Kartu ${esc(actionInfo.title)}</h2>
       </div>
       <button id="btn-close-action-modal" class="btn btn-ghost btn-sm" type="button">Batal</button>
@@ -1150,6 +1154,16 @@ function renderEconomyStageHtml(state) {
   const humanPlayers = state.players.filter((p) => !p.isBot && p.connected);
   const readyHumans = humanPlayers.filter((p) => summary.readyPlayerIds.includes(p.id)).length;
   const isFinalWeek = state.week >= state.maxWeeks;
+  const liveTimer = getLiveTimerValues();
+  const econLocked = liveTimer.active && liveTimer.readLockSec > 0;
+  const readyLabel = amReady
+    ? 'Sudah Siap ✓ (Menunggu pemain lain)'
+    : isFinalWeek
+    ? 'Siap Lihat Klasemen Akhir'
+    : `Siap Lanjut ke Minggu ${state.week + 1}`;
+  const forceLabel = isFinalWeek
+    ? 'Host: Hitung Skor Sekarang'
+    : `Host: Mulai Minggu ${state.week + 1} Sekarang`;
 
   return `
     <div class="surface-card stage-card">
@@ -1161,6 +1175,10 @@ function renderEconomyStageHtml(state) {
           </p>
         </div>
         <span class="tag tag-purple">Siap: ${readyHumans}/${humanPlayers.length}</span>
+      </div>
+
+      <div class="econ-lock-banner ${econLocked ? '' : 'hidden'}" data-econ-read-lock-banner="1">
+        ⏳ Luangkan waktu membaca 4 kartu ekonomi — tombol Lanjut aktif dalam <strong><span data-econ-lock-sec="1">${liveTimer.readLockSec}</span> detik</strong> (otomatis lanjut saat timer habis).
       </div>
 
       <div class="economy-cards-grid">
@@ -1217,21 +1235,26 @@ function renderEconomyStageHtml(state) {
           id="btn-economy-ready"
           class="btn btn-primary"
           type="button"
-          ${amReady ? 'disabled' : ''}
+          data-econ-lock-btn="1"
+          data-ready-label="${esc(readyLabel)}"
+          data-force-disabled="${amReady ? 'true' : 'false'}"
+          ${amReady || econLocked ? 'disabled' : ''}
         >
-          ${
-            amReady
-              ? 'Sudah Siap ✓ (Menunggu pemain lain)'
-              : isFinalWeek
-              ? 'Siap Lihat Klasemen Akhir'
-              : `Siap Lanjut ke Minggu ${state.week + 1}`
-          }
+          ${econLocked ? `Baca Efek Kartu (${liveTimer.readLockSec} dtk)` : esc(readyLabel)}
         </button>
         ${
           me.isHost
             ? `
-            <button id="btn-economy-force" class="btn btn-secondary" type="button">
-              ${isFinalWeek ? 'Host: Hitung Skor Sekarang' : `Host: Mulai Minggu ${state.week + 1} Sekarang`}
+            <button
+              id="btn-economy-force"
+              class="btn btn-secondary"
+              type="button"
+              data-econ-lock-btn="1"
+              data-ready-label="${esc(forceLabel)}"
+              data-force-disabled="false"
+              ${econLocked ? 'disabled' : ''}
+            >
+              ${econLocked ? `Baca Efek Kartu (${liveTimer.readLockSec} dtk)` : esc(forceLabel)}
             </button>
           `
             : ''

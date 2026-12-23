@@ -29,6 +29,137 @@ export function renderLobbyView(container, state, networkInfo, handlers) {
     url: `${spectatorOrigin}/spectator?room=${state.roomCode}`,
   });
 
+  const tc = state.timerConfig ?? {
+    enabled: true,
+    preset: 'standard',
+    orderDrawSec: 10,
+    biddingSec: 15,
+    actionSec: 15,
+    sellSec: 12,
+    economySec: 20,
+    economyReadLockSec: 5,
+  };
+
+  const presetLabels = {
+    standard: 'Standar',
+    blitz: 'Blitz / Cepat',
+    relaxed: 'Santai',
+    custom: 'Custom',
+    off: 'Tanpa Timer',
+  };
+
+  const presetChoices = [
+    {
+      id: 'standard',
+      title: 'Standar',
+      sub: '15/15/12/20 dtk · Rekomendasi',
+    },
+    {
+      id: 'blitz',
+      title: 'Blitz / Cepat',
+      sub: '5/7/5/20 dtk · Adu refleks',
+    },
+    {
+      id: 'relaxed',
+      title: 'Santai',
+      sub: '25/25/20/25 dtk · Pemula',
+    },
+    {
+      id: 'off',
+      title: 'Tanpa Timer',
+      sub: 'Waktu bebas tanpa countdown',
+    },
+  ];
+
+  const timerSectionHtml = `
+    <div class="lobby-timer-box">
+      <div class="panel-title-row" style="margin-bottom:4px;">
+        <h4 style="font-size:0.94rem;">Batas Waktu Per Fase (Timer)</h4>
+        <span class="tag ${tc.enabled ? 'tag-emerald' : 'tag-gold'}">
+          ${esc(presetLabels[tc.preset] ?? tc.preset)}
+        </span>
+      </div>
+      ${
+        isHost
+          ? `
+          <p class="muted-text" style="font-size:0.78rem;">
+            Pilih preset cepat atau ubah angka detik di bawah secara custom. Waktu habis pada Fase Aksi otomatis menyimpan 1 kartu saham teraman di meja.
+          </p>
+          <div class="timer-preset-grid">
+            ${presetChoices
+              .map(
+                (p) => `
+                <button
+                  type="button"
+                  class="timer-preset-btn btn-timer-preset ${tc.preset === p.id ? 'selected' : ''}"
+                  data-preset="${p.id}"
+                >
+                  <div style="font-weight:700; font-size:0.84rem;">${esc(p.title)}</div>
+                  <div style="font-size:0.73rem; color:var(--ink-secondary);">${esc(p.sub)}</div>
+                </button>
+              `
+              )
+              .join('')}
+          </div>
+          ${
+            tc.enabled
+              ? `
+              <div class="timer-inputs-grid">
+                <div class="timer-field">
+                  <label for="timer-order">Kartu Urutan (dtk)</label>
+                  <input id="timer-order" class="input-timer-num" data-field="orderDrawSec" type="number" min="3" max="120" value="${tc.orderDrawSec}" />
+                </div>
+                <div class="timer-field">
+                  <label for="timer-bidding">Bidding (dtk)</label>
+                  <input id="timer-bidding" class="input-timer-num" data-field="biddingSec" type="number" min="3" max="120" value="${tc.biddingSec}" />
+                </div>
+                <div class="timer-field">
+                  <label for="timer-action">Aksi / Giliran (dtk)</label>
+                  <input id="timer-action" class="input-timer-num" data-field="actionSec" type="number" min="3" max="120" value="${tc.actionSec}" />
+                </div>
+                <div class="timer-field">
+                  <label for="timer-sell">Fase Jual (dtk)</label>
+                  <input id="timer-sell" class="input-timer-num" data-field="sellSec" type="number" min="3" max="120" value="${tc.sellSec}" />
+                </div>
+                <div class="timer-field">
+                  <label for="timer-economy">Ekonomi (dtk)</label>
+                  <input id="timer-economy" class="input-timer-num" data-field="economySec" type="number" min="5" max="120" value="${tc.economySec}" />
+                </div>
+                <div class="timer-field">
+                  <label for="timer-econ-lock">Kunci Baca Eko. (dtk)</label>
+                  <input id="timer-econ-lock" class="input-timer-num" data-field="economyReadLockSec" type="number" min="0" max="${Math.min(30, tc.economySec)}" value="${tc.economyReadLockSec}" />
+                </div>
+              </div>
+            `
+              : `
+              <p class="muted-text" style="font-size:0.8rem; margin-top:8px;">
+                Timer dinonaktifkan — pemain bebas mengambil keputusan tanpa batas detik.
+              </p>
+            `
+          }
+        `
+          : tc.enabled
+          ? `
+          <div class="timer-summary-chips">
+            <span class="tag">Urutan: ${tc.orderDrawSec} dtk</span>
+            <span class="tag">Bidding: ${tc.biddingSec} dtk</span>
+            <span class="tag">Aksi: ${tc.actionSec} dtk/giliran</span>
+            <span class="tag">Jual: ${tc.sellSec} dtk</span>
+            <span class="tag tag-purple">Ekonomi: ${tc.economySec} dtk (kunci baca ${tc.economyReadLockSec} dtk)</span>
+          </div>
+          <p class="muted-text" style="font-size:0.76rem; margin-top:6px;">
+            Diatur oleh Host. Jika waktu habis: Bidding otomatis bid minimal, Aksi otomatis simpan 1 saham teraman, Jual otomatis tahan semua saham.
+          </p>
+        `
+          : `
+          <p class="muted-text" style="font-size:0.8rem; margin-top:4px;">
+            Host memilih mode <strong>Tanpa Timer</strong> (waktu bebas).
+          </p>
+        `
+      }
+    </div>
+  `;
+
   container.innerHTML = `
     <header class="entry-header">
       <div class="brand-lockup">
@@ -83,7 +214,9 @@ export function renderLobbyView(container, state, networkInfo, handlers) {
             .join('')}
         </div>
 
-        <div class="muted-text" style="font-size: 0.84rem;">
+        ${timerSectionHtml}
+
+        <div class="muted-text" style="font-size: 0.84rem; margin-top: 12px;">
           <strong>Ringkasan Sesi:</strong> Modal awal <strong>15 koin</strong> (rahasia) ·
           <strong>6 Minggu</strong> · 4 Sektor diacak + Reksadana di tengah ·
           Urutan fase: <strong>Pilih Urutan → Buka Kartu → Bidding → Bursa → Jual → Ekonomi</strong>.
@@ -194,6 +327,34 @@ export function renderLobbyView(container, state, networkInfo, handlers) {
     });
   });
 
+  container.querySelectorAll('.btn-timer-preset').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const preset = btn.getAttribute('data-preset');
+      if (preset && handlers.onUpdateTimerConfig) {
+        handlers.onUpdateTimerConfig({ preset });
+      }
+    });
+  });
+
+  container.querySelectorAll('.input-timer-num').forEach((input) => {
+    input.addEventListener('change', () => {
+      if (!handlers.onUpdateTimerConfig) return;
+      const nextCfg = {
+        enabled: true,
+        preset: 'custom',
+        orderDrawSec: Number(container.querySelector('#timer-order')?.value ?? tc.orderDrawSec),
+        biddingSec: Number(container.querySelector('#timer-bidding')?.value ?? tc.biddingSec),
+        actionSec: Number(container.querySelector('#timer-action')?.value ?? tc.actionSec),
+        sellSec: Number(container.querySelector('#timer-sell')?.value ?? tc.sellSec),
+        economySec: Number(container.querySelector('#timer-economy')?.value ?? tc.economySec),
+        economyReadLockSec: Number(
+          container.querySelector('#timer-econ-lock')?.value ?? tc.economyReadLockSec
+        ),
+      };
+      handlers.onUpdateTimerConfig(nextCfg);
+    });
+  });
+
   container.querySelectorAll('.btn-remove-player').forEach((btn) => {
     btn.addEventListener('click', () => {
       const targetId = btn.getAttribute('data-player-id');
@@ -227,12 +388,12 @@ export function renderRulesModal(container, metadata, activeTab, onChangeTab, on
           <p><strong>Awal Game:</strong> Pilih Kartu Urutan tertutup (1–N) untuk tie-breaker Minggu 1.<br/><strong>Tiap Minggu:</strong> Buka Kartu Bursa (2 × pemain) → Bidding (min 1 koin; seri → urutan sebelumnya lebih kecil) → Bursa/Aksi → Fase Jual → Fase Ekonomi.</p>
         </div>
         <div class="rule-box">
-          <h4>3. Bursa Kartu Terbuka</h4>
-          <p>Setiap awal minggu dibuka <strong>2 × jumlah pemain</strong> kartu sebelum Bidding agar semua pemain bisa menyusun strategi tawaran. Mengambil kartu gratis; pilih <strong>Simpan sebagai Saham</strong> atau <strong>Pakai Kartu Aksi</strong>.</p>
+          <h4>3. Batas Waktu &amp; Auto-Timeout</h4>
+          <p>Host dapat memilih preset <strong>Standar</strong>, <strong>Blitz (5/7/5/20 dtk)</strong>, <strong>Santai</strong>, <strong>Custom</strong>, atau <strong>Tanpa Timer</strong>. Jika waktu habis: Bidding otomatis bid minimal, Aksi otomatis simpan 1 kartu teraman, Jual menahan saham, dan Ekonomi otomatis lanjut (dengan kunci baca 5 detik awal).</p>
         </div>
         <div class="rule-box">
           <h4>4. Crash, Split &amp; Reksadana</h4>
-          <p><strong>Stock Crash</strong> (melewati bawah papan): semua saham sektor itu ditarik bank, harga kembali ke 5.<br/>
+          <p><strong>Stock Crash</strong> (melewati bawah papan): semua saham sektor itu ditarik bank tanpa kompensasi, harga kembali ke 5.<br/>
           <strong>Stock Split</strong> (melewati atas papan): semua saham sektor itu ×2, harga kembali ke 5.<br/>
           <strong>Reksadana</strong>: ⌊(Kiri + Kanan) / 2⌋.</p>
         </div>

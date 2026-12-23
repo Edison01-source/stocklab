@@ -7,6 +7,8 @@ import type {
   MarketCard,
   SectorConfig,
   SectorId,
+  TimerConfig,
+  TimerPresetId,
 } from './types.ts';
 
 export const INITIAL_COINS = 15;
@@ -16,6 +18,78 @@ export const MAX_PLAYERS = 5;
 export const MAX_DEBTS_PER_PLAYER = 5;
 export const DEBT_PRINCIPAL = 10;
 export const DEBT_REPAYMENT = 13; // 10 + 30% bunga
+
+export const TIMER_PRESET_META: Record<
+  Exclude<TimerPresetId, 'custom'>,
+  { label: string; badge: string; description: string; config: TimerConfig }
+> = {
+  standard: {
+    label: 'Standar',
+    badge: 'Rekomendasi',
+    description: 'Seimbang untuk permainan kompetitif & lintas HP',
+    config: {
+      enabled: true,
+      preset: 'standard',
+      orderDrawSec: 10,
+      biddingSec: 15,
+      actionSec: 15,
+      sellSec: 12,
+      economySec: 20,
+      economyReadLockSec: 5,
+    },
+  },
+  blitz: {
+    label: 'Blitz / Cepat',
+    badge: '5/7/5/20 dtk',
+    description: 'Tempo super cepat untuk lomba adu refleks',
+    config: {
+      enabled: true,
+      preset: 'blitz',
+      orderDrawSec: 10,
+      biddingSec: 5,
+      actionSec: 7,
+      sellSec: 5,
+      economySec: 20,
+      economyReadLockSec: 5,
+    },
+  },
+  relaxed: {
+    label: 'Santai',
+    badge: 'Pemula',
+    description: 'Waktu leluasa untuk diskusi & belajar aturan',
+    config: {
+      enabled: true,
+      preset: 'relaxed',
+      orderDrawSec: 15,
+      biddingSec: 25,
+      actionSec: 25,
+      sellSec: 20,
+      economySec: 25,
+      economyReadLockSec: 5,
+    },
+  },
+  off: {
+    label: 'Tanpa Timer',
+    badge: 'Bebas',
+    description: 'Tidak ada batas waktu per fase',
+    config: {
+      enabled: false,
+      preset: 'off',
+      orderDrawSec: 10,
+      biddingSec: 15,
+      actionSec: 15,
+      sellSec: 12,
+      economySec: 20,
+      economyReadLockSec: 0,
+    },
+  },
+};
+
+export function cloneTimerPreset(
+  preset: Exclude<TimerPresetId, 'custom'> = 'standard'
+): TimerConfig {
+  return { ...TIMER_PRESET_META[preset].config };
+}
 
 export const SECTOR_IDS: readonly SectorId[] = [
   'keuangan',

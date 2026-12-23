@@ -1,3 +1,4 @@
+import { getLiveTimerValues, renderTimerPillHtml } from './timerUi.js';
 import {
   ASSET_COLORS,
   ASSET_NAMES,
@@ -106,6 +107,12 @@ export function renderBroadcastTopBar(container, state, options, handlers) {
       : 'Juri Lomba · Transparan'
     : 'Penonton Publik';
 
+  const timerHtml = renderTimerPillHtml(state.timer, isJudge);
+  const liveTimer = getLiveTimerValues();
+  const econLocked =
+    state.phase === 'economy' && liveTimer.active && liveTimer.readLockSec > 0;
+  const advanceBtnLabel = isRoomHost ? 'Host/Juri: Lanjut Fase' : 'Juri: Lanjut Fase';
+
   container.innerHTML = `
     <div class="topbar-left">
       <span class="week-pill">${state.week > 0 ? `M${state.week}/${state.maxWeeks}` : 'LOBBY'}</span>
@@ -119,6 +126,8 @@ export function renderBroadcastTopBar(container, state, options, handlers) {
       </div>
     </div>
 
+    ${timerHtml}
+
     <div class="topbar-actions">
       ${
         isJudge
@@ -130,7 +139,19 @@ export function renderBroadcastTopBar(container, state, options, handlers) {
           <button id="btn-export-json" class="btn btn-ghost btn-sm" type="button">Export JSON</button>
           ${
             state.phase === 'economy'
-              ? `<button id="btn-judge-advance" class="btn btn-primary btn-sm" type="button">${isRoomHost ? 'Host/Juri: Lanjut Fase' : 'Juri: Lanjut Fase'}</button>`
+              ? `
+              <button
+                id="btn-judge-advance"
+                class="btn btn-primary btn-sm"
+                type="button"
+                data-econ-lock-btn="1"
+                data-ready-label="${esc(advanceBtnLabel)}"
+                data-force-disabled="false"
+                ${econLocked ? 'disabled' : ''}
+              >
+                ${econLocked ? `Baca Efek Kartu (${liveTimer.readLockSec} dtk)` : esc(advanceBtnLabel)}
+              </button>
+            `
               : ''
           }
           ${
@@ -157,6 +178,9 @@ export function renderBroadcastTopBar(container, state, options, handlers) {
   container.querySelector('#btn-topbar-restart')?.addEventListener('click', handlers.onRestartLobby);
   container.querySelector('#btn-spec-rules-live')?.addEventListener('click', handlers.onOpenRules);
   container.querySelector('#btn-spec-switch')?.addEventListener('click', handlers.onSwitchRoom);
+  container
+    .querySelector('#btn-toggle-pause-timer')
+    ?.addEventListener('click', handlers.onTogglePauseTimer);
 }
 
 export function renderJudgeAuditPanel(container, state, projectorShield) {
@@ -510,6 +534,12 @@ export function renderBroadcastStage(container, state, metadata, options, handle
   if (state.phase === 'economy' && state.lastEconomySummary) {
     const summary = state.lastEconomySummary;
     const isFinalWeek = state.week >= state.maxWeeks;
+    const liveTimer = getLiveTimerValues();
+    const econLocked = liveTimer.active && liveTimer.readLockSec > 0;
+    const stageBtnLabel = isFinalWeek
+      ? `${isRoomHost ? 'Host/Juri' : 'Juri'}: Hitung Skor Akhir Sekarang`
+      : `${isRoomHost ? 'Host/Juri' : 'Juri'}: Lanjut ke Minggu ${state.week + 1}`;
+
     container.innerHTML = `
       <div class="surface-card stage-card">
         <div class="stage-header">
@@ -518,6 +548,10 @@ export function renderBroadcastStage(container, state, metadata, options, handle
             <p class="muted-text">Reksadana: ${summary.reksadanaBefore} → ${summary.reksadanaAfter}</p>
           </div>
           <span class="tag tag-purple">Kartu Ekonomi Terbuka</span>
+        </div>
+
+        <div class="econ-lock-banner ${econLocked ? '' : 'hidden'}" data-econ-read-lock-banner="1">
+          ⏳ Waktu membaca efek kartu ekonomi: tombol Lanjut terbuka dalam <strong><span data-econ-lock-sec="1">${liveTimer.readLockSec}</span> detik</strong> (otomatis lanjut saat countdown selesai).
         </div>
 
         <div class="economy-cards-grid">
@@ -562,12 +596,16 @@ export function renderBroadcastStage(container, state, metadata, options, handle
         ${
           state.isJudgeView && handlers.onAdvanceEconomy
             ? `
-            <button id="btn-stage-judge-advance" class="btn btn-primary" type="button">
-              ${
-                isFinalWeek
-                  ? `${isRoomHost ? 'Host/Juri' : 'Juri'}: Hitung Skor Akhir Sekarang`
-                  : `${isRoomHost ? 'Host/Juri' : 'Juri'}: Lanjut ke Minggu ${state.week + 1}`
-              }
+            <button
+              id="btn-stage-judge-advance"
+              class="btn btn-primary"
+              type="button"
+              data-econ-lock-btn="1"
+              data-ready-label="${esc(stageBtnLabel)}"
+              data-force-disabled="false"
+              ${econLocked ? 'disabled' : ''}
+            >
+              ${econLocked ? `Baca Efek Kartu (${liveTimer.readLockSec} dtk)` : esc(stageBtnLabel)}
             </button>
           `
             : ''

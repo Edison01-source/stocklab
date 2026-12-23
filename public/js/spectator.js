@@ -6,6 +6,11 @@ import {
   renderJudgeAuditPanel,
 } from './judgeView.js';
 import { renderRulesModal } from './lobby.js';
+import {
+  refreshTimerDom,
+  startTimerTicker,
+  syncTimerSnapshot,
+} from './timerUi.js';
 import { PHASE_LABELS, esc, showToast } from './utils.js';
 
 let ws = null;
@@ -115,6 +120,7 @@ function connectWebSocket() {
       case 'spectator_left':
         specState.watchingRoom = null;
         currentState = null;
+        syncTimerSnapshot(null);
         renderAll();
         fetchRooms();
         break;
@@ -122,6 +128,7 @@ function connectWebSocket() {
       case 'room_closed':
         specState.watchingRoom = null;
         currentState = null;
+        syncTimerSnapshot(null);
         showToast(msg.message ?? 'Room telah ditutup.', 'error');
         renderAll();
         fetchRooms();
@@ -132,6 +139,7 @@ function connectWebSocket() {
         break;
 
       case 'state_update':
+        syncTimerSnapshot(msg.state?.timer ?? null);
         currentState = msg.state;
         renderAll();
         break;
@@ -305,6 +313,7 @@ function openRulesModal() {
 
 function renderAll() {
   if (!currentState) {
+    syncTimerSnapshot(null);
     els.pickerView.classList.remove('hidden');
     els.liveView.classList.add('hidden');
     renderRoleStatus();
@@ -323,6 +332,10 @@ function renderAll() {
       onToggleShield: () => {
         specState.projectorShield = !specState.projectorShield;
         renderAll();
+      },
+      onTogglePauseTimer: () => {
+        if (!currentState?.timer?.active) return;
+        sendWs(currentState.timer.paused ? 'resume_timer' : 'pause_timer');
       },
       onAdvanceEconomy: () => sendWs('judge_advance_economy'),
       onOpenRules: openRulesModal,
@@ -348,9 +361,11 @@ function renderAll() {
   );
   renderPlayersPanel(els.players, sidebarState);
   renderLogPanel(els.logs, sidebarState);
+  refreshTimerDom();
 }
 
 async function bootstrap() {
+  startTimerTicker();
   try {
     const metaRes = await fetch('/api/metadata');
     if (metaRes.ok) metadata = await metaRes.json();

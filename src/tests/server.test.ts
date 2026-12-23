@@ -365,4 +365,134 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
       await app.close();
     }
   });
+
+  it('enforces server-authoritative phase timers, Blitz preset, pause/resume, auto-save on Action timeout, and 5s Economy read-lock', async () => {
+    // Skala waktu 0.03x agar 5 dtk -> 150ms, 7 dtk -> 210ms, 20 dtk -> 600ms (cepat untuk CI/test)
+    const app = createStocklabServer(0, 'JURI88', { timerScale: 0.03 });
+    await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const port = (app.server.address() as AddressInfo).port;
+    const wsUrl = `ws://127.0.0.1:${port}/ws`;
+
+    const p1 = new TestWsClient(wsUrl);
+    const p2 = new TestWsClient(wsUrl);
+    const p3 = new TestWsClient(wsUrl);
+
+    try {
+      await Promise.all([p1.waitOpen(), p2.waitOpen(), p3.waitOpen()]);
+
+      p1.send('create_room', { playerName: 'HostA' });
+      const s1 = await p1.nextMessage((m) => m.type === 'session_joined');
+      const roomCode = String(s1.roomCode);
+
+      p2.send('join_room', { roomCode, playerName: 'PemainB' });
+      await p2.nextMessage((m) => m.type === 'session_joined');
+      p3.send('join_room', { roomCode, playerName: 'PemainC' });
+      await p3.nextMessage((m) => m.type === 'session_joined');
+
+      // Pemain non-Host dilarang mengubah preset timer
+      p2.send('update_timer_config', { preset: 'blitz' });
+      const denyMsg = await p2.nextMessage((m) => m.type === 'error');
+      assert.match(String(denyMsg.message), /hanya dapat dilakukan oleh Host/);
+
+      // Host memilih preset Blitz (5 / 7 / 5 / 20 dtk)
+      p1.send('update_timer_config', { preset: 'blitz' });
+      const blitzLobby = (await p1.nextMessage(
+        (m) =>
+          m.type === 'state_update' &&
+          (m.state as { timerConfig: { preset: string } }).timerConfig.preset === 'blitz'
+      )).state as {
+        timerConfig: {
+          preset: string;
+          biddingSec: number;
+          actionSec: number;
+          sellSec: number;
+          economySec: number;
+          economyReadLockSec: number;
+        };
+      };
+      assert.equal(blitzLobby.timerConfig.biddingSec, 5);
+      assert.equal(blitzLobby.timerConfig.actionSec, 7);
+      assert.equal(blitzLobby.timerConfig.sellSec, 5);
+      assert.equal(blitzLobby.timerConfig.economySec, 20);
+      assert.equal(blitzLobby.timerConfig.economyReadLockSec, 5);
+
+      // Mulai game -> biarkan order_draw & bidding habis waktunya secara otomatis!
+      p1.send('start_game');
+
+      const actionState = (await p1.nextMessage(
+        (m) =>
+          m.type === 'state_update' &&
+          (m.state as { phase: string }).phase === 'action'
+      )).state as {
+        phase: string;
+        marketCards: Array<{ id: string }>;
+        timer: { active: boolean; paused: boolean; remainingMs: number };
+      };
+      assert.equal(actionState.phase, 'action');
+      assert.equal(actionState.timer.active, true);
+      assert.equal(actionState.marketCards.length, 6);
+
+      // Host menjeda timer saat Fase Aksi -> tidak boleh auto-timeout selama dijeda
+      p1.send('pause_timer');
+      const pausedState = (await p1.nextMessage(
+        (m) =>
+          m.type === 'state_update' &&
+          Boolean((m.state as { timer?: { paused?: boolean } }).timer?.paused)
+      )).state as { marketCards: Array<{ id: string }>; timer: { paused: boolean } };
+      assert.equal(pausedState.timer.paused, true);
+      const cardsWhenPaused = pausedState.marketCards.length;
+
+      // Tunggu melebihi 1x durasi aksi (210ms -> tunggu 300ms) sambil dijeda: kartu tidak berkurang!
+      await new Promise((r) => setTimeout(r, 300));
+      p1.send('resume_timer');
+      const resumedState = (await p1.nextMessage(
+        (m) =>
+          m.type === 'state_update' &&
+          (m.state as { timer?: { paused?: boolean } }).timer?.paused === false
+      )).state as { marketCards: Array<{ id: string }> };
+      assert.equal(
+        resumedState.marketCards.length,
+        cardsWhenPaused,
+        'Selama timer dijeda, giliran aksi tidak boleh otomatis habis'
+      );
+
+      // Biarkan seluruh giliran Aksi & Fase Jual habis waktunya otomatis hingga masuk Fase Ekonomi!
+      const econState = (await p1.nextMessage(
+        (m) =>
+          m.type === 'state_update' &&
+          (m.state as { phase: string }).phase === 'economy'
+      )).state as {
+        phase: string;
+        week: number;
+        timer: { active: boolean; readLockRemainingMs: number };
+      };
+      assert.equal(econState.phase, 'economy');
+      assert.equal(econState.week, 1);
+      assert.ok(
+        econState.timer.readLockRemainingMs > 0,
+        'Fase Ekonomi wajib memulai kunci baca 5 detik awal'
+      );
+
+      // Segera klik Lanjut selama masih dalam kunci baca 5 detik -> wajib ditolak server!
+      p1.send('confirm_economy', { forceByHost: true });
+      const lockErr = await p1.nextMessage((m) => m.type === 'error');
+      assert.match(String(lockErr.message), /membaca efek 4 kartu ekonomi/);
+
+      // Biarkan sisa timer 20 detik Fase Ekonomi habis -> otomatis masuk Minggu 2 Bidding!
+      const week2State = (await p1.nextMessage(
+        (m) =>
+          m.type === 'state_update' &&
+          (m.state as { week: number; phase: string }).week === 2 &&
+          (m.state as { phase: string }).phase === 'bidding'
+      )).state as { week: number; phase: string };
+      assert.equal(week2State.week, 2);
+      assert.equal(week2State.phase, 'bidding');
+    } finally {
+      p1.close();
+      p2.close();
+      p3.close();
+      await app.close();
+    }
+  });
 });
+

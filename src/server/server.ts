@@ -3,8 +3,13 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACTION_METADATA, ECONOMY_RECIPES, SECTOR_CONFIGS } from '../shared/constants.ts';
-import { RoomManager } from './roomManager.ts';
+import {
+  ACTION_METADATA,
+  ECONOMY_RECIPES,
+  SECTOR_CONFIGS,
+  TIMER_PRESET_META,
+} from '../shared/constants.ts';
+import { RoomManager, type RoomManagerOptions } from './roomManager.ts';
 import { SimpleWebSocketServer } from './ws.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -36,9 +41,10 @@ export function getLanIpAddresses(): string[] {
 
 export function createStocklabServer(
   port = Number(process.env.PORT ?? 3000),
-  judgeKey = process.env.JUDGE_KEY
+  judgeKey = process.env.JUDGE_KEY,
+  options?: RoomManagerOptions
 ) {
-  const roomManager = new RoomManager(judgeKey);
+  const roomManager = new RoomManager(judgeKey, options);
 
   const server = http.createServer(async (req, res) => {
     const parsedUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
@@ -65,6 +71,7 @@ export function createStocklabServer(
           sectors: SECTOR_CONFIGS,
           actions: ACTION_METADATA,
           economyRecipes: ECONOMY_RECIPES,
+          timerPresets: TIMER_PRESET_META,
         })
       );
       return;

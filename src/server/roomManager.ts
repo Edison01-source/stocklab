@@ -1,10 +1,13 @@
 import crypto from 'node:crypto';
 import type {
   ActionPlayPayload,
+  GamePhase,
   GameState,
+  PublicPhaseTimer,
   RoomListItem,
   SellOrderPayload,
   SpectatorMode,
+  TimerConfig,
 } from '../shared/types.ts';
 import {
   addPlayerToLobby,
@@ -14,14 +17,21 @@ import {
   getActivePlayerId,
   getJudgeGameState,
   getPublicGameStateForPlayer,
+  handleActionTurnTimeout,
+  handleBiddingTimeout,
+  handleEconomyTimeout,
+  handleOrderDrawTimeout,
+  handleSellTimeout,
   pickOrderCard,
   playActionTurn,
+  pushLog,
   removePlayerFromLobby,
   restartToLobby,
   startGame,
   submitBid,
   submitSellOrder,
   takeDebt,
+  updateTimerConfig,
 } from './engine.ts';
 import {
   runBotActionTurn,
@@ -51,13 +61,32 @@ interface HostOnlyAccount {
   client: WsClient | null;
 }
 
+interface RoomTimerRuntime {
+  turnKey: string;
+  phase: GamePhase;
+  label: string;
+  durationMs: number;
+  startedAt: number;
+  endsAt: number | null;
+  actionUnlockedAt: number | null;
+  paused: boolean;
+  pausedRemainingMs: number;
+  pausedReadLockRemainingMs: number;
+  handle: NodeJS.Timeout | null;
+}
+
 interface RoomRecord {
   state: GameState;
   clients: Map<string, WsClient>; // playerId -> WsClient
   hostOnlyAccount: HostOnlyAccount | null;
   spectators: Map<string, SpectatorEntry>; // client.id -> SpectatorEntry
   botTimer: NodeJS.Timeout | null;
+  phaseTimer: RoomTimerRuntime | null;
   lastActivityAt: number;
+}
+
+export interface RoomManagerOptions {
+  timerScale?: number;
 }
 
 const BOT_NAMES = ['Bot Ardi', 'Bot Citra', 'Bot Dimas', 'Bot Nadia', 'Bot Reza'];
@@ -66,12 +95,15 @@ export class RoomManager {
   private rooms = new Map<string, RoomRecord>();
   private sessions = new Map<string, ClientSession>(); // client.id -> session
   private cleanupTimer: NodeJS.Timeout;
+  private readonly timerScale: number;
   public readonly judgeKey: string;
 
-  constructor(judgeKey?: string) {
+  constructor(judgeKey?: string, options?: RoomManagerOptions) {
     this.judgeKey =
       judgeKey?.trim().toUpperCase() ||
       crypto.randomBytes(3).toString('hex').toUpperCase();
+    this.timerScale =
+      options?.timerScale && options.timerScale > 0 ? options.timerScale : 1;
 
     // Bersihkan room kosong yang idle lebih dari 2 jam
     this.cleanupTimer = setInterval(() => {
@@ -85,6 +117,7 @@ export class RoomManager {
           now - room.lastActivityAt > 2 * 60 * 60 * 1000
         ) {
           if (room.botTimer) clearTimeout(room.botTimer);
+          this.clearRoomPhaseTimer(room);
           this.rooms.delete(code);
         }
       }
@@ -251,19 +284,29 @@ export class RoomManager {
             this.broadcastRoomState(room);
           });
           break;
+        case 'update_timer_config':
+          this.withHostRoom(session, (room) => {
+            updateTimerConfig(room.state, payload as Partial<TimerConfig>);
+            this.broadcastRoomState(room);
+          });
+          break;
+        case 'pause_timer':
+          this.handleSetTimerPaused(session, true);
+          break;
+        case 'resume_timer':
+          this.handleSetTimerPaused(session, false);
+          break;
         case 'start_game':
           this.withHostRoom(session, (room) => {
             startGame(room.state);
-            this.broadcastRoomState(room);
-            this.scheduleBots(room);
+            this.afterGameStateChanged(room);
           });
           break;
         case 'pick_order_card':
           this.withPlayerRoom(session, (room, playerId) => {
             const slotIndex = Number(payload.slotIndex);
             pickOrderCard(room.state, playerId, slotIndex);
-            this.broadcastRoomState(room);
-            this.scheduleBots(room);
+            this.afterGameStateChanged(room);
           });
           break;
         case 'take_debt':
@@ -276,8 +319,7 @@ export class RoomManager {
           this.withPlayerRoom(session, (room, playerId) => {
             const amount = Number(payload.amount);
             submitBid(room.state, playerId, amount);
-            this.broadcastRoomState(room);
-            this.scheduleBots(room);
+            this.afterGameStateChanged(room);
           });
           break;
         case 'play_action':
@@ -287,31 +329,29 @@ export class RoomManager {
               playerId,
               payload as unknown as ActionPlayPayload
             );
-            this.broadcastRoomState(room);
-            this.scheduleBots(room);
+            this.afterGameStateChanged(room);
           });
           break;
         case 'submit_sell':
           this.withPlayerRoom(session, (room, playerId) => {
             const orders = (payload.orders ?? {}) as SellOrderPayload;
             submitSellOrder(room.state, playerId, orders);
-            this.broadcastRoomState(room);
-            this.scheduleBots(room);
+            this.afterGameStateChanged(room);
           });
           break;
         case 'confirm_economy': {
           const forceByHost = Boolean(payload.forceByHost);
           if (forceByHost) {
             this.withHostRoom(session, (room, actorId) => {
+              this.assertEconomyReadLockPassed(room);
               confirmEconomyContinue(room.state, actorId, true);
-              this.broadcastRoomState(room);
-              this.scheduleBots(room);
+              this.afterGameStateChanged(room);
             });
           } else {
             this.withPlayerRoom(session, (room, playerId) => {
+              this.assertEconomyReadLockPassed(room);
               confirmEconomyContinue(room.state, playerId, false);
-              this.broadcastRoomState(room);
-              this.scheduleBots(room);
+              this.afterGameStateChanged(room);
             });
           }
           break;
@@ -322,6 +362,7 @@ export class RoomManager {
               clearTimeout(room.botTimer);
               room.botTimer = null;
             }
+            this.clearRoomPhaseTimer(room);
             restartToLobby(room.state);
             this.broadcastRoomState(room);
           });
@@ -391,10 +432,75 @@ export class RoomManager {
     if (!room) {
       throw new Error('Room tidak ditemukan.');
     }
+    this.assertEconomyReadLockPassed(room);
     forceEconomyContinueByJudge(room.state);
     room.lastActivityAt = Date.now();
-    this.broadcastRoomState(room);
-    this.scheduleBots(room);
+    this.afterGameStateChanged(room);
+  }
+
+  private handleSetTimerPaused(session: ClientSession, pause: boolean): void {
+    if (!session.roomCode) {
+      throw new Error('Kamu belum tergabung di room mana pun.');
+    }
+    const room = this.rooms.get(session.roomCode);
+    if (!room) {
+      throw new Error('Room tidak ditemukan.');
+    }
+    const isJudgeSpec = session.spectatorMode === 'judge';
+    const isRoomHost =
+      !session.spectatorMode &&
+      session.playerId !== null &&
+      session.playerId === room.state.hostId;
+    if (!isJudgeSpec && !isRoomHost) {
+      throw new Error('Hanya Host atau Juri terverifikasi yang dapat menjeda/melanjutkan timer.');
+    }
+    if (!room.state.timerConfig.enabled || !room.phaseTimer) {
+      throw new Error('Tidak ada timer aktif pada fase saat ini.');
+    }
+
+    const actorLabel = isJudgeSpec ? 'Juri' : `Host (${room.state.hostName})`;
+    const now = Date.now();
+
+    if (pause) {
+      if (room.phaseTimer.paused) return;
+      const rem = room.phaseTimer.endsAt
+        ? Math.max(250, room.phaseTimer.endsAt - now)
+        : 0;
+      const lockRem = room.phaseTimer.actionUnlockedAt
+        ? Math.max(0, room.phaseTimer.actionUnlockedAt - now)
+        : 0;
+      if (room.phaseTimer.handle) {
+        clearTimeout(room.phaseTimer.handle);
+        room.phaseTimer.handle = null;
+      }
+      if (room.botTimer) {
+        clearTimeout(room.botTimer);
+        room.botTimer = null;
+      }
+      room.phaseTimer.paused = true;
+      room.phaseTimer.pausedRemainingMs = rem;
+      room.phaseTimer.pausedReadLockRemainingMs = lockRem;
+      room.phaseTimer.endsAt = null;
+      room.phaseTimer.actionUnlockedAt = null;
+      room.lastActivityAt = now;
+      pushLog(room.state, `⏸ Timer dijeda oleh ${actorLabel}.`, 'special');
+      this.broadcastRoomState(room);
+    } else {
+      if (!room.phaseTimer.paused) return;
+      const rem = Math.max(150, room.phaseTimer.pausedRemainingMs);
+      const lockRem = Math.max(0, room.phaseTimer.pausedReadLockRemainingMs);
+      room.phaseTimer.paused = false;
+      room.phaseTimer.endsAt = now + rem;
+      room.phaseTimer.actionUnlockedAt = lockRem > 0 ? now + lockRem : null;
+      const expectedKey = room.phaseTimer.turnKey;
+      room.phaseTimer.handle = setTimeout(() => {
+        this.onPhaseTimerExpired(room, expectedKey);
+      }, rem);
+      room.lastActivityAt = now;
+      pushLog(room.state, `▶ Timer dilanjutkan oleh ${actorLabel}.`, 'special');
+      this.broadcastRoomState(room);
+      this.scheduleBots(room);
+    }
   }
 
   private handleCreateRoom(
@@ -427,6 +533,7 @@ export class RoomManager {
         : null,
       spectators: new Map(),
       botTimer: null,
+      phaseTimer: null,
       lastActivityAt: Date.now(),
     };
     this.rooms.set(code, room);
@@ -603,6 +710,7 @@ export class RoomManager {
 
   private closeRoomRecord(code: string, room: RoomRecord): void {
     if (room.botTimer) clearTimeout(room.botTimer);
+    this.clearRoomPhaseTimer(room);
     for (const spec of room.spectators.values()) {
       spec.client.sendJson({
         type: 'room_closed',
@@ -720,13 +828,244 @@ export class RoomManager {
     client.sendJson({ type: 'error', message });
   }
 
+  private scaleDurationMs(seconds: number): number {
+    if (seconds <= 0) return 0;
+    return Math.max(40, Math.round(seconds * 1000 * this.timerScale));
+  }
+
+  private clearRoomPhaseTimer(room: RoomRecord): void {
+    if (room.phaseTimer?.handle) {
+      clearTimeout(room.phaseTimer.handle);
+    }
+    room.phaseTimer = null;
+  }
+
+  private computePhaseTimerSpec(state: GameState): {
+    turnKey: string;
+    phase: GamePhase;
+    label: string;
+    durationSec: number;
+    readLockSec: number;
+  } | null {
+    const tc = state.timerConfig;
+    if (!tc.enabled) return null;
+
+    switch (state.phase) {
+      case 'order_draw':
+        return {
+          turnKey: `w${state.week}_order_draw`,
+          phase: 'order_draw',
+          label: 'Pilih Kartu Urutan',
+          durationSec: tc.orderDrawSec,
+          readLockSec: 0,
+        };
+      case 'bidding':
+        return {
+          turnKey: `w${state.week}_bidding`,
+          phase: 'bidding',
+          label: 'Batas Bidding',
+          durationSec: tc.biddingSec,
+          readLockSec: 0,
+        };
+      case 'action': {
+        const activeId = getActivePlayerId(state);
+        const activePlayer = state.players.find((p) => p.id === activeId);
+        return {
+          turnKey: `w${state.week}_action_p${state.activeTurnPointer}_c${state.marketCards.length}_${activeId ?? 'none'}`,
+          phase: 'action',
+          label: activePlayer ? `Giliran ${activePlayer.name}` : 'Giliran Aksi',
+          durationSec: tc.actionSec,
+          readLockSec: 0,
+        };
+      }
+      case 'sell':
+        return {
+          turnKey: `w${state.week}_sell`,
+          phase: 'sell',
+          label: 'Batas Fase Jual',
+          durationSec: tc.sellSec,
+          readLockSec: 0,
+        };
+      case 'economy':
+        return {
+          turnKey: `w${state.week}_economy`,
+          phase: 'economy',
+          label: 'Fase Ekonomi',
+          durationSec: tc.economySec,
+          readLockSec: Math.min(tc.economyReadLockSec, tc.economySec),
+        };
+      default:
+        return null;
+    }
+  }
+
+  private syncPhaseTimer(room: RoomRecord): void {
+    const spec = this.computePhaseTimerSpec(room.state);
+    if (!spec) {
+      this.clearRoomPhaseTimer(room);
+      return;
+    }
+
+    // Jika timer untuk fase & giliran ini sudah berjalan (atau sedang dijeda), jangan reset
+    if (room.phaseTimer && room.phaseTimer.turnKey === spec.turnKey) {
+      return;
+    }
+
+    this.clearRoomPhaseTimer(room);
+
+    const now = Date.now();
+    const durationMs = this.scaleDurationMs(spec.durationSec);
+    const readLockMs = this.scaleDurationMs(spec.readLockSec);
+    const endsAt = now + durationMs;
+    const actionUnlockedAt = readLockMs > 0 ? now + readLockMs : null;
+
+    const runtime: RoomTimerRuntime = {
+      turnKey: spec.turnKey,
+      phase: spec.phase,
+      label: spec.label,
+      durationMs,
+      startedAt: now,
+      endsAt,
+      actionUnlockedAt,
+      paused: false,
+      pausedRemainingMs: durationMs,
+      pausedReadLockRemainingMs: readLockMs,
+      handle: null,
+    };
+
+    runtime.handle = setTimeout(() => {
+      this.onPhaseTimerExpired(room, spec.turnKey);
+    }, durationMs);
+
+    room.phaseTimer = runtime;
+  }
+
+  private assertEconomyReadLockPassed(room: RoomRecord): void {
+    if (room.state.phase !== 'economy' || !room.state.timerConfig.enabled) {
+      return;
+    }
+    const rt = room.phaseTimer;
+    if (!rt) return;
+
+    const lockRemMs = rt.paused
+      ? rt.pausedReadLockRemainingMs
+      : rt.actionUnlockedAt
+      ? Math.max(0, rt.actionUnlockedAt - Date.now())
+      : 0;
+
+    if (lockRemMs > 0) {
+      const displaySec = Math.max(
+        1,
+        Math.ceil(lockRemMs / (1000 * this.timerScale))
+      );
+      throw new Error(
+        `Tunggu ${displaySec} detik lagi untuk membaca efek 4 kartu ekonomi.`
+      );
+    }
+  }
+
+  private onPhaseTimerExpired(room: RoomRecord, expectedTurnKey: string): void {
+    if (this.rooms.get(room.state.roomCode) !== room) return;
+    if (!room.phaseTimer || room.phaseTimer.turnKey !== expectedTurnKey) return;
+    if (room.phaseTimer.paused) return;
+
+    room.phaseTimer.handle = null;
+
+    try {
+      let changed = false;
+      switch (room.state.phase) {
+        case 'order_draw':
+          changed = handleOrderDrawTimeout(room.state);
+          break;
+        case 'bidding':
+          changed = handleBiddingTimeout(room.state);
+          break;
+        case 'action':
+          changed = handleActionTurnTimeout(room.state);
+          break;
+        case 'sell':
+          changed = handleSellTimeout(room.state);
+          break;
+        case 'economy':
+          changed = handleEconomyTimeout(room.state);
+          break;
+      }
+
+      if (changed) {
+        room.lastActivityAt = Date.now();
+        this.afterGameStateChanged(room);
+      }
+    } catch (err) {
+      console.error('[Phase Timer Error]', err);
+    }
+  }
+
+  private buildPublicTimer(room: RoomRecord): PublicPhaseTimer {
+    const now = Date.now();
+    const enabled = room.state.timerConfig.enabled;
+    const rt = room.phaseTimer;
+
+    if (!enabled || !rt) {
+      return {
+        enabled,
+        active: false,
+        phase: room.state.phase,
+        turnKey: '',
+        label: enabled ? '' : 'Tanpa Timer',
+        durationMs: 0,
+        startedAt: null,
+        endsAt: null,
+        actionUnlockedAt: null,
+        remainingMs: 0,
+        readLockRemainingMs: 0,
+        paused: false,
+        serverNow: now,
+      };
+    }
+
+    const remainingMs = rt.paused
+      ? rt.pausedRemainingMs
+      : rt.endsAt
+      ? Math.max(0, rt.endsAt - now)
+      : 0;
+    const readLockRemainingMs = rt.paused
+      ? rt.pausedReadLockRemainingMs
+      : rt.actionUnlockedAt
+      ? Math.max(0, rt.actionUnlockedAt - now)
+      : 0;
+
+    return {
+      enabled: true,
+      active: true,
+      phase: rt.phase,
+      turnKey: rt.turnKey,
+      label: rt.label,
+      durationMs: rt.durationMs,
+      startedAt: rt.startedAt,
+      endsAt: rt.endsAt,
+      actionUnlockedAt: rt.actionUnlockedAt,
+      remainingMs,
+      readLockRemainingMs,
+      paused: rt.paused,
+      serverNow: now,
+    };
+  }
+
+  private afterGameStateChanged(room: RoomRecord): void {
+    this.syncPhaseTimer(room);
+    this.broadcastRoomState(room);
+    this.scheduleBots(room);
+  }
+
   private broadcastRoomState(room: RoomRecord): void {
     const spectatorCount = room.spectators.size;
+    const timerSnapshot = this.buildPublicTimer(room);
 
     // 1. Kirim state terfilter ketat ke masing-masing pemain
     for (const [playerId, client] of room.clients.entries()) {
       const filteredState = getPublicGameStateForPlayer(room.state, playerId);
       filteredState.spectatorCount = spectatorCount;
+      filteredState.timer = { ...timerSnapshot };
       client.sendJson({
         type: 'state_update',
         state: filteredState,
@@ -739,6 +1078,7 @@ export class RoomManager {
       if (!cachedJudgeState) {
         cachedJudgeState = getJudgeGameState(room.state);
         cachedJudgeState.spectatorCount = spectatorCount;
+        cachedJudgeState.timer = { ...timerSnapshot };
       }
       return cachedJudgeState;
     };
@@ -768,6 +1108,7 @@ export class RoomManager {
           if (!cachedPublicState) {
             cachedPublicState = getPublicGameStateForPlayer(room.state, null);
             cachedPublicState.spectatorCount = spectatorCount;
+            cachedPublicState.timer = { ...timerSnapshot };
           }
           spec.client.sendJson({
             type: 'state_update',
@@ -782,6 +1123,11 @@ export class RoomManager {
     if (room.botTimer) {
       clearTimeout(room.botTimer);
       room.botTimer = null;
+    }
+
+    // Jika timer sedang dijeda oleh Host/Juri, tunda langkah bot hingga dilanjutkan
+    if (room.phaseTimer?.paused) {
+      return;
     }
 
     const { state } = room;
@@ -810,7 +1156,11 @@ export class RoomManager {
 
     if (!hasPendingBot) return;
 
-    const delayMs = state.phase === 'action' ? 700 : 450;
+    const baseDelayMs = state.phase === 'action' ? 700 : 450;
+    const delayMs = Math.max(
+      40,
+      Math.round(baseDelayMs * Math.min(1, this.timerScale))
+    );
     room.botTimer = setTimeout(() => {
       room.botTimer = null;
       this.executeOneBotStep(room);
@@ -818,6 +1168,7 @@ export class RoomManager {
   }
 
   private executeOneBotStep(room: RoomRecord): void {
+    if (room.phaseTimer?.paused) return;
     const { state } = room;
     try {
       if (state.phase === 'order_draw') {
@@ -828,30 +1179,26 @@ export class RoomManager {
         );
         if (bot) {
           runBotPickOrderCard(state, bot);
-          this.broadcastRoomState(room);
-          this.scheduleBots(room);
+          this.afterGameStateChanged(room);
         }
       } else if (state.phase === 'bidding') {
         const bot = state.players.find((p) => p.isBot && p.currentBid === null);
         if (bot) {
           runBotBid(state, bot);
-          this.broadcastRoomState(room);
-          this.scheduleBots(room);
+          this.afterGameStateChanged(room);
         }
       } else if (state.phase === 'action') {
         const activeId = getActivePlayerId(state);
         const bot = state.players.find((p) => p.id === activeId && p.isBot);
         if (bot) {
           runBotActionTurn(state, bot);
-          this.broadcastRoomState(room);
-          this.scheduleBots(room);
+          this.afterGameStateChanged(room);
         }
       } else if (state.phase === 'sell') {
         const bot = state.players.find((p) => p.isBot && !p.hasConfirmedSell);
         if (bot) {
           runBotSell(state, bot);
-          this.broadcastRoomState(room);
-          this.scheduleBots(room);
+          this.afterGameStateChanged(room);
         }
       }
     } catch (err) {
@@ -863,6 +1210,7 @@ export class RoomManager {
     clearInterval(this.cleanupTimer);
     for (const room of this.rooms.values()) {
       if (room.botTimer) clearTimeout(room.botTimer);
+      this.clearRoomPhaseTimer(room);
     }
   }
 }
