@@ -1,3 +1,4 @@
+import { playTimerTick } from './sfx.js';
 import { esc } from './utils.js';
 
 const snapshot = {
@@ -14,6 +15,7 @@ const snapshot = {
 };
 
 let tickerId = null;
+let lastTickedKey = '';
 
 export function syncTimerSnapshot(timer) {
   snapshot.syncedAtLocal = Date.now();
@@ -165,6 +167,20 @@ export function renderModalTimerBadgeHtml() {
 
 export function refreshTimerDom() {
   const live = getLiveTimerValues();
+
+  if (
+    live.active &&
+    !live.paused &&
+    live.remainingSec >= 1 &&
+    live.remainingSec <= 3 &&
+    snapshot.turnKey
+  ) {
+    const tickKey = `${snapshot.turnKey}_${live.remainingSec}`;
+    if (tickKey !== lastTickedKey) {
+      lastTickedKey = tickKey;
+      playTimerTick(true);
+    }
+  }
 
   document.querySelectorAll('[data-timer-pill]').forEach((el) => {
     el.classList.toggle('is-paused', live.urgency === 'paused');

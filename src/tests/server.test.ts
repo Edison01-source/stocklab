@@ -783,7 +783,64 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
       await app.close();
     }
   });
+
+  it('serves all visual card illustrations (.webp), sector/UI SVG icons, and FX/SFX modules with HTTP 200 and proper MIME types', async () => {
+    const app = createStocklabServer(0);
+    await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const port = (app.server.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      const cardAssets = [
+        '/assets/cards/info_bursa.webp',
+        '/assets/cards/rumor.webp',
+        '/assets/cards/quickbuy.webp',
+        '/assets/cards/trading_fee.webp',
+        '/assets/cards/akuisisi.webp',
+        '/assets/cards/card_back.webp',
+        '/assets/cards/eco_merah.webp',
+        '/assets/cards/eco_hijau.webp',
+        '/assets/cards/eco_biru.webp',
+        '/assets/cards/eco_ungu.webp',
+      ];
+      for (const assetPath of cardAssets) {
+        const res = await fetch(`${baseUrl}${assetPath}`);
+        assert.equal(res.status, 200, `Expected HTTP 200 for ${assetPath}`);
+        assert.equal(res.headers.get('content-type'), 'image/webp');
+        const buf = Buffer.from(await res.arrayBuffer());
+        assert.ok(buf.length > 5000, `Expected non-trivial WebP payload for ${assetPath}`);
+        assert.equal(buf.subarray(0, 4).toString('ascii'), 'RIFF');
+        assert.equal(buf.subarray(8, 12).toString('ascii'), 'WEBP');
+      }
+
+      const iconAssets = [
+        '/assets/icons/keuangan.svg',
+        '/assets/icons/konsumer.svg',
+        '/assets/icons/agrikultur.svg',
+        '/assets/icons/tambang.svg',
+        '/assets/icons/reksadana.svg',
+        '/assets/icons/coin.svg',
+        '/assets/icons/crash.svg',
+        '/assets/icons/split.svg',
+        '/assets/icons/trophy.svg',
+        '/assets/icons/sound_on.svg',
+        '/assets/icons/sound_off.svg',
+      ];
+      for (const iconPath of iconAssets) {
+        const res = await fetch(`${baseUrl}${iconPath}`);
+        assert.equal(res.status, 200, `Expected HTTP 200 for ${iconPath}`);
+        assert.equal(res.headers.get('content-type'), 'image/svg+xml');
+        const text = await res.text();
+        assert.ok(text.includes('<svg'), `Expected <svg> markup for ${iconPath}`);
+      }
+
+      for (const scriptPath of ['/js/fx.js', '/js/sfx.js']) {
+        const res = await fetch(`${baseUrl}${scriptPath}`);
+        assert.equal(res.status, 200, `Expected HTTP 200 for ${scriptPath}`);
+        assert.match(res.headers.get('content-type') ?? '', /application\/javascript/);
+      }
+    } finally {
+      await app.close();
+    }
+  });
 });
-
-
-

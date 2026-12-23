@@ -2103,6 +2103,412 @@ select:focus {
   }
 }
 
+/* ================= VISUAL ASSETS, 3D CARD FLIP & TABLETOP FX ================= */
+.asset-icon {
+  display: inline-block;
+  vertical-align: middle;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+
+.sector-header-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sector-header-icon {
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+}
+
+.coin-inline-icon {
+  display: inline-block;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.sfx-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* Card Illustration Frames */
+.market-card {
+  animation: card-deal-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes card-deal-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.market-card-art {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: #f5efe0;
+  border-bottom: 1px solid var(--border-subtle);
+  position: relative;
+}
+
+.market-card-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.24s ease;
+}
+
+.market-card:hover:not(:disabled) .market-card-art img {
+  transform: scale(1.05);
+}
+
+.modal-card-art {
+  width: 100%;
+  max-height: 168px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  margin-bottom: 14px;
+  background: #f5efe0;
+}
+
+.modal-card-art img {
+  width: 100%;
+  height: 168px;
+  object-fit: cover;
+  display: block;
+}
+
+.eco-card-art {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+  background: #f5efe0;
+}
+
+.eco-card-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* Ornamental Card Back for Face-Down Order Draw Cards */
+.order-card:not(.is-picked) {
+  background-image: linear-gradient(
+      180deg,
+      rgba(9, 61, 46, 0.42) 0%,
+      rgba(9, 61, 46, 0.22) 50%,
+      rgba(9, 61, 46, 0.62) 100%
+    ),
+    url('/assets/cards/card_back.webp');
+  background-size: cover;
+  background-position: center;
+  border-color: #d9a73b;
+}
+
+.order-card:not(.is-picked) .order-card-emblem {
+  background: rgba(9, 61, 46, 0.78);
+  backdrop-filter: blur(2px);
+  border-color: #f6df9d;
+  color: #f6df9d;
+}
+
+.order-card:not(.is-picked) .order-card-label,
+.order-card:not(.is-picked) .order-card-status {
+  background: rgba(9, 61, 46, 0.76);
+  padding: 2px 10px;
+  border-radius: 999px;
+}
+
+/* 3D Economy Card Flip */
+.eco-flip-card {
+  perspective: 1100px;
+  min-height: 100%;
+}
+
+.eco-flip-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.eco-flip-card.is-unflipped .eco-flip-inner {
+  transform: rotateY(180deg);
+}
+
+.eco-flip-card.is-flipped .eco-flip-inner {
+  transform: rotateY(0deg);
+}
+
+.eco-flip-front {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.eco-flip-back {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transform: rotateY(180deg);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 2px solid #d9a73b;
+  background: #0b4635 url('/assets/cards/card_back.webp') center / cover no-repeat;
+  box-shadow: var(--shadow-card);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px;
+}
+
+.eco-flip-back-label {
+  background: rgba(9, 61, 46, 0.85);
+  color: #f6df9d;
+  border: 1px solid rgba(246, 223, 157, 0.45);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+/* Sector Price Movement, Stock Crash & Stock Split FX */
+.price-delta-chip {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  animation: delta-pop 0.38s ease-out;
+}
+
+.price-delta-chip.is-up {
+  background: #e6f5ee;
+  color: #0b5d44;
+}
+
+.price-delta-chip.is-down {
+  background: #fdeceb;
+  color: #b42318;
+}
+
+@keyframes delta-pop {
+  0% {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  70% {
+    transform: scale(1.14);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.sector-column.is-price-up {
+  box-shadow: 0 0 0 2px rgba(15, 92, 70, 0.45), var(--shadow-card);
+}
+
+.sector-column.is-price-down {
+  box-shadow: 0 0 0 2px rgba(180, 35, 24, 0.45), var(--shadow-card);
+}
+
+.sector-column.fx-crash-shake,
+.eco-card.fx-crash-card {
+  animation: crash-shake 0.55s ease-in-out 2;
+  box-shadow: 0 0 0 3px rgba(180, 35, 24, 0.65), 0 8px 22px rgba(180, 35, 24, 0.25);
+}
+
+.sector-column.fx-split-glow,
+.eco-card.fx-split-card {
+  animation: split-glow 0.9s ease-in-out 2;
+  box-shadow: 0 0 0 3px rgba(217, 155, 24, 0.75), 0 8px 24px rgba(15, 92, 70, 0.25);
+}
+
+@keyframes crash-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px) rotate(-0.8deg); }
+  40% { transform: translateX(6px) rotate(0.8deg); }
+  60% { transform: translateX(-4px) rotate(-0.4deg); }
+  80% { transform: translateX(4px) rotate(0.4deg); }
+}
+
+@keyframes split-glow {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.03); }
+}
+
+/* Floating Coin Delta */
+.coin-float-delta {
+  position: fixed;
+  z-index: 1400;
+  pointer-events: none;
+  transform: translate(-50%, 0);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 0.96rem;
+  box-shadow: 0 8px 20px rgba(20, 37, 31, 0.24);
+  animation: coin-float-up 1.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.coin-float-delta.is-gain {
+  background: #0f5c46;
+  color: #fef3c7;
+  border: 2px solid #f5d882;
+}
+
+.coin-float-delta.is-loss {
+  background: #b42318;
+  color: #ffffff;
+  border: 2px solid #fca5a5;
+}
+
+@keyframes coin-float-up {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.82);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(-50%, -8px) scale(1.06);
+  }
+  75% {
+    opacity: 1;
+    transform: translate(-50%, -34px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -56px) scale(0.95);
+  }
+}
+
+/* Crash / Split Impact Banner */
+.fx-impact-banner {
+  position: fixed;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1450;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 20px;
+  border-radius: var(--radius-md);
+  box-shadow: 0 14px 36px rgba(20, 37, 31, 0.28);
+  max-width: min(520px, calc(100vw - 32px));
+  animation: impact-pop-in 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 0.32s ease, transform 0.32s ease;
+}
+
+.fx-impact-banner.is-leaving {
+  opacity: 0;
+  transform: translate(-50%, -14px);
+}
+
+.fx-impact-banner.fx-type-crash {
+  background: linear-gradient(135deg, #991b1b 0%, #b42318 100%);
+  color: #ffffff;
+  border: 2px solid #fca5a5;
+}
+
+.fx-impact-banner.fx-type-split {
+  background: linear-gradient(135deg, #0b4635 0%, #0f5c46 100%);
+  color: #fef9e8;
+  border: 2px solid #f5d882;
+}
+
+.fx-impact-title {
+  font-family: var(--font-display);
+  font-size: 1.08rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.fx-impact-sub {
+  font-size: 0.82rem;
+  opacity: 0.94;
+}
+
+@keyframes impact-pop-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -16px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+/* Lightweight Confetti */
+.fx-confetti-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 1420;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.fx-confetti-piece {
+  position: absolute;
+  top: -14px;
+  width: 9px;
+  height: 15px;
+  border-radius: 2px;
+  opacity: 0.95;
+  animation: confetti-fall 2s ease-in forwards;
+}
+
+@keyframes confetti-fall {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(var(--drift, 40px), 102vh, 0) rotate(var(--spin, 420deg));
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .market-card,
+  .eco-flip-inner,
+  .sector-column,
+  .coin-float-delta,
+  .fx-impact-banner,
+  .fx-confetti-piece {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
 /* ================= RESPONSIVE ================= */
 @media (max-width: 1024px) {
   .workspace-grid {

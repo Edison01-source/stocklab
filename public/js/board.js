@@ -1,3 +1,11 @@
+import {
+  COIN_ICON_URL,
+  SOUND_OFF_URL,
+  SOUND_ON_URL,
+  getRecentSectorVisualState,
+  getSectorIconImg,
+} from './fx.js';
+import { isSoundMuted } from './sfx.js';
 import { renderTimerPillHtml } from './timerUi.js';
 import {
   ASSET_COLORS,
@@ -15,6 +23,7 @@ export function renderTopBar(container, state, uiState, handlers) {
 
   const coinDisplay = uiState.hideCoins ? '•••' : `${me?.coins ?? 0} Koin`;
   const timerHtml = renderTimerPillHtml(state.timer, Boolean(me?.isHost));
+  const muted = isSoundMuted();
 
   container.innerHTML = `
     <div class="topbar-left">
@@ -34,6 +43,7 @@ export function renderTopBar(container, state, uiState, handlers) {
         ? `
         <div class="wallet-strip">
           <div class="wallet-pill" title="Hanya terlihat di perangkatmu">
+            <img src="${COIN_ICON_URL}" alt="" width="20" height="20" class="coin-inline-icon" />
             <span>Koinmu: ${esc(coinDisplay)}</span>
             <button id="btn-toggle-hide-coins" class="btn btn-ghost btn-sm" style="min-height:24px; padding:2px 7px; font-size:0.72rem;" type="button">
               ${uiState.hideCoins ? 'Tampilkan' : 'Sembunyikan'}
@@ -57,6 +67,15 @@ export function renderTopBar(container, state, uiState, handlers) {
     }
 
     <div class="topbar-actions">
+      <button
+        id="btn-toggle-sfx"
+        class="btn btn-ghost btn-sm sfx-btn"
+        type="button"
+        title="${muted ? 'Aktifkan efek suara' : 'Bisukan efek suara'}"
+      >
+        <img src="${muted ? SOUND_OFF_URL : SOUND_ON_URL}" alt="" width="16" height="16" />
+        <span>${muted ? 'Bisu' : 'Suara'}</span>
+      </button>
       <button id="btn-rules-game" class="btn btn-ghost btn-sm" type="button">Panduan</button>
     </div>
   `;
@@ -64,6 +83,7 @@ export function renderTopBar(container, state, uiState, handlers) {
   container.querySelector('#btn-toggle-hide-coins')?.addEventListener('click', handlers.onToggleHideCoins);
   container.querySelector('#btn-take-debt')?.addEventListener('click', handlers.onTakeDebt);
   container.querySelector('#btn-rules-game')?.addEventListener('click', handlers.onOpenRules);
+  container.querySelector('#btn-toggle-sfx')?.addEventListener('click', handlers.onToggleSfx);
   container
     .querySelector('#btn-toggle-pause-timer')
     ?.addEventListener('click', handlers.onTogglePauseTimer);
@@ -89,7 +109,10 @@ export function renderPriceBoard(container, state) {
         return `
           <div class="sector-column reksadana-column">
             <div class="sector-header" style="background:#374151;">
-              <span class="sector-header-title">Reksadana</span>
+              <span class="sector-header-title">
+                ${getSectorIconImg('reksadana', 22, 'sector-header-icon')}
+                <span>Reksadana</span>
+              </span>
               <span class="sector-header-price">${state.reksadanaPrice}</span>
             </div>
             <div class="reksadana-body">
@@ -114,12 +137,33 @@ export function renderPriceBoard(container, state) {
         .map((price, idx) => ({ price, idx }))
         .reverse();
       const econSlot = econSlotsBySector[item];
+      const fx = getRecentSectorVisualState(item);
+      const colFxClass =
+        fx.eventFx === 'crash'
+          ? 'fx-crash-shake'
+          : fx.eventFx === 'split'
+          ? 'fx-split-glow'
+          : fx.priceDelta > 0
+          ? 'is-price-up'
+          : fx.priceDelta < 0
+          ? 'is-price-down'
+          : '';
 
       return `
-        <div class="sector-column">
+        <div class="sector-column ${colFxClass}" data-sector="${esc(item)}">
           <div class="sector-header" style="background:${esc(sec.color)};">
-            <span class="sector-header-title">${esc(sec.name)}</span>
-            <span class="sector-header-price">${sec.price}</span>
+            <span class="sector-header-title">
+              ${getSectorIconImg(item, 22, 'sector-header-icon')}
+              <span>${esc(sec.name)}</span>
+            </span>
+            <span class="sector-header-price">
+              ${sec.price}
+              ${
+                fx.priceDelta !== 0
+                  ? `<span class="price-delta-chip ${fx.priceDelta > 0 ? 'is-up' : 'is-down'}">${fx.priceDelta > 0 ? `+${fx.priceDelta}` : fx.priceDelta}</span>`
+                  : ''
+              }
+            </span>
           </div>
           <div class="price-ladder">
             <div class="ladder-boundary ladder-split">▲ SPLIT (×2)</div>

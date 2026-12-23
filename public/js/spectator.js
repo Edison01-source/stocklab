@@ -5,7 +5,13 @@ import {
   renderBroadcastTopBar,
   renderJudgeAuditPanel,
 } from './judgeView.js';
+import {
+  markEconomyFlipRendered,
+  processGameStateFx,
+  triggerPendingCardFlipElements,
+} from './fx.js';
 import { renderRulesModal } from './lobby.js';
+import { initAudioUnlock, toggleSoundMuted } from './sfx.js';
 import {
   refreshTimerDom,
   startTimerTicker,
@@ -138,11 +144,16 @@ function connectWebSocket() {
         showToast(msg.message ?? 'Terjadi kesalahan.', 'error');
         break;
 
-      case 'state_update':
+      case 'state_update': {
+        const prevState = currentState;
         syncTimerSnapshot(msg.state?.timer ?? null);
+        processGameStateFx(prevState, msg.state);
         currentState = msg.state;
         renderAll();
+        triggerPendingCardFlipElements(els.stage);
+        markEconomyFlipRendered(msg.state);
         break;
+      }
     }
   });
 
@@ -337,6 +348,11 @@ function renderAll() {
         if (!currentState?.timer?.active) return;
         sendWs(currentState.timer.paused ? 'resume_timer' : 'pause_timer');
       },
+      onToggleSfx: () => {
+        const nowMuted = toggleSoundMuted();
+        showToast(nowMuted ? 'Efek suara dibisukan.' : 'Efek suara diaktifkan!', 'info');
+        renderAll();
+      },
       onAdvanceEconomy: () => sendWs('judge_advance_economy'),
       onOpenRules: openRulesModal,
       onSwitchRoom: () => sendWs('stop_watching'),
@@ -366,6 +382,7 @@ function renderAll() {
 }
 
 async function bootstrap() {
+  initAudioUnlock();
   startTimerTicker();
   try {
     const metaRes = await fetch('/api/metadata');

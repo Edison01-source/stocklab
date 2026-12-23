@@ -14,7 +14,18 @@ import {
   renderBroadcastTopBar,
   renderJudgeAuditPanel,
 } from './judgeView.js';
+import {
+  markEconomyFlipRendered,
+  processGameStateFx,
+  triggerPendingCardFlipElements,
+} from './fx.js';
 import { renderLobbyView, renderRulesModal } from './lobby.js';
+import {
+  initAudioUnlock,
+  playCardFlip,
+  playClick,
+  toggleSoundMuted,
+} from './sfx.js';
 import {
   refreshTimerDom,
   startTimerTicker,
@@ -191,7 +202,9 @@ function connectWebSocket() {
 }
 
 function handleStateUpdate(nextState) {
+  const prevState = currentState;
   syncTimerSnapshot(nextState.timer);
+  processGameStateFx(prevState, nextState);
 
   const key = `${nextState.week}_${nextState.phase}`;
   if (key !== uiDraft.lastPhaseWeekKey) {
@@ -213,6 +226,8 @@ function handleStateUpdate(nextState) {
 
   currentState = nextState;
   renderAll();
+  triggerPendingCardFlipElements(els.phaseStage);
+  markEconomyFlipRendered(nextState);
 }
 
 function openRulesModal() {
@@ -234,6 +249,7 @@ function closeRulesModal() {
 }
 
 function openActionModal(card) {
+  playCardFlip();
   uiDraft.openCardId = card.id;
   uiDraft.cardModalState = {
     quickbuyCardIds: [],
@@ -261,6 +277,7 @@ function renderOpenActionModal() {
       onClose: closeActionModal,
       onUpdateModal: renderOpenActionModal,
       onSubmit: (payload) => {
+        playClick();
         sendWs('play_action', payload);
         closeActionModal();
       },
@@ -278,6 +295,12 @@ function closeActionModal() {
 function togglePauseTimer() {
   if (!currentState?.timer?.active) return;
   sendWs(currentState.timer.paused ? 'resume_timer' : 'pause_timer');
+}
+
+function handleToggleSfx() {
+  const nowMuted = toggleSoundMuted();
+  showToast(nowMuted ? 'Efek suara dibisukan.' : 'Efek suara diaktifkan!', 'info');
+  renderAll();
 }
 
 function leaveCurrentRoom() {
@@ -329,6 +352,7 @@ function renderAll() {
           renderAll();
         },
         onTogglePauseTimer: togglePauseTimer,
+        onToggleSfx: handleToggleSfx,
         onAdvanceEconomy: () => sendWs('confirm_economy', { forceByHost: true }),
         onRestartLobby: () => sendWs('restart_lobby'),
         onLeaveRoom: leaveCurrentRoom,
@@ -372,6 +396,7 @@ function renderAll() {
       renderAll();
     },
     onTogglePauseTimer: togglePauseTimer,
+    onToggleSfx: handleToggleSfx,
     onTakeDebt: () => {
       const me = currentState.me;
       if (!me) return;
@@ -387,13 +412,24 @@ function renderAll() {
 
   renderPhaseStage(els.phaseStage, currentState, metadata, uiDraft, {
     onRerender: renderAll,
-    onPickOrderCard: (slotIndex) => sendWs('pick_order_card', { slotIndex }),
+    onPickOrderCard: (slotIndex) => {
+      playCardFlip();
+      sendWs('pick_order_card', { slotIndex });
+    },
     onTakeDebt: () => sendWs('take_debt'),
-    onSubmitBid: (amount) => sendWs('submit_bid', { amount }),
+    onSubmitBid: (amount) => {
+      playClick();
+      sendWs('submit_bid', { amount });
+    },
     onOpenCardModal: openActionModal,
-    onSubmitSell: (orders) => sendWs('submit_sell', { orders }),
-    onConfirmEconomy: (forceByHost) =>
-      sendWs('confirm_economy', { forceByHost }),
+    onSubmitSell: (orders) => {
+      playClick();
+      sendWs('submit_sell', { orders });
+    },
+    onConfirmEconomy: (forceByHost) => {
+      playClick();
+      sendWs('confirm_economy', { forceByHost });
+    },
     onRestartLobby: () => sendWs('restart_lobby'),
     onLeaveRoom: leaveCurrentRoom,
   });
@@ -408,6 +444,7 @@ function renderAll() {
 }
 
 async function bootstrap() {
+  initAudioUnlock();
   startTimerTicker();
 
   // Baca ?room=XXXX dari URL agar teman yang klik link langsung terisi kode room-nya

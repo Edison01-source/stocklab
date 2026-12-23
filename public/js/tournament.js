@@ -528,9 +528,12 @@ function renderTournamentBracketView() {
       ? `
         <section class="surface-card stage-card" style="margin-bottom:16px;">
           <div class="stage-header" style="margin-bottom:12px;">
-            <div>
-              <p class="eyebrow">Turnamen Selesai · Podium Resmi</p>
-              <h2>Juara ${esc(t.name)}: ${esc(t.champion?.playerName ?? '-')} (${t.champion?.score ?? 0} Koin)</h2>
+            <div style="display:flex; align-items:center; gap:12px;">
+              <img src="/assets/icons/trophy.svg" alt="" width="44" height="44" style="flex-shrink:0;" />
+              <div>
+                <p class="eyebrow">Turnamen Selesai · Podium Resmi</p>
+                <h2>Juara ${esc(t.name)}: ${esc(t.champion?.playerName ?? '-')} (${t.champion?.score ?? 0} Koin)</h2>
+              </div>
             </div>
             <span class="tag tag-podium-1">Juara Turnamen</span>
           </div>
@@ -545,7 +548,10 @@ function renderTournamentBracketView() {
                       <span class="tag tag-podium-${row.rank}">${esc(meta.title)} · ${esc(meta.metal)}</span>
                     </div>
                     <div style="font-weight:700; font-size:1.05rem;">${esc(row.playerName)}</div>
-                    <div style="font-family:var(--font-mono); font-size:1.15rem; font-weight:700;">${row.score} Koin</div>
+                    <div style="display:flex; align-items:center; gap:6px; font-family:var(--font-mono); font-size:1.15rem; font-weight:700;">
+                      <img src="/assets/icons/coin.svg" alt="" width="18" height="18" />
+                      <span>${row.score} Koin</span>
+                    </div>
                   </div>
                 `;
               })

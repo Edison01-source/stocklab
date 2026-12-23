@@ -1,3 +1,16 @@
+import {
+  ACTION_CARD_ART_URLS,
+  COIN_ICON_URL,
+  CRASH_ICON_URL,
+  ECONOMY_CARD_ART_URLS,
+  SOUND_OFF_URL,
+  SOUND_ON_URL,
+  SPLIT_ICON_URL,
+  TROPHY_ICON_URL,
+  getSectorIconImg,
+  shouldAnimateEconomyFlip,
+} from './fx.js';
+import { isSoundMuted } from './sfx.js';
 import { getLiveTimerValues, renderTimerPillHtml } from './timerUi.js';
 import {
   ASSET_COLORS,
@@ -112,6 +125,7 @@ export function renderBroadcastTopBar(container, state, options, handlers) {
   const econLocked =
     state.phase === 'economy' && liveTimer.active && liveTimer.readLockSec > 0;
   const advanceBtnLabel = isRoomHost ? 'Host/Juri: Lanjut Fase' : 'Juri: Lanjut Fase';
+  const muted = isSoundMuted();
 
   container.innerHTML = `
     <div class="topbar-left">
@@ -165,6 +179,15 @@ export function renderBroadcastTopBar(container, state, options, handlers) {
         `
           : `<span class="tag tag-emerald">Penonton Publik · Koin Rahasia</span>`
       }
+      <button
+        id="btn-toggle-sfx"
+        class="btn btn-ghost btn-sm sfx-btn"
+        type="button"
+        title="${muted ? 'Aktifkan efek suara' : 'Bisukan efek suara'}"
+      >
+        <img src="${muted ? SOUND_OFF_URL : SOUND_ON_URL}" alt="" width="16" height="16" />
+        <span>${muted ? 'Bisu' : 'Suara'}</span>
+      </button>
       <button id="btn-spec-rules-live" class="btn btn-ghost btn-sm" type="button">Panduan</button>
       ${
         handlers.onSwitchRoom
@@ -182,6 +205,7 @@ export function renderBroadcastTopBar(container, state, options, handlers) {
   container.querySelector('#btn-topbar-leave')?.addEventListener('click', handlers.onLeaveRoom);
   container.querySelector('#btn-spec-rules-live')?.addEventListener('click', handlers.onOpenRules);
   container.querySelector('#btn-spec-switch')?.addEventListener('click', handlers.onSwitchRoom);
+  container.querySelector('#btn-toggle-sfx')?.addEventListener('click', handlers.onToggleSfx);
   container
     .querySelector('#btn-toggle-pause-timer')
     ?.addEventListener('click', handlers.onTogglePauseTimer);
@@ -304,12 +328,25 @@ function renderReadOnlyMarketCards(state, metadata) {
         .map((card) => {
           const actionInfo = actionsMeta[card.action] ?? { title: card.action, shortDesc: '' };
           const price = getAssetPrice(state, card.sector);
+          const artUrl = ACTION_CARD_ART_URLS[card.action];
           return `
             <div class="market-card" style="cursor:default;">
               <div class="market-card-band" style="background:${ASSET_COLORS[card.sector]}">
-                <span>${esc(ASSET_NAMES[card.sector])}</span>
+                <span style="display:inline-flex; align-items:center; gap:5px;">
+                  ${getSectorIconImg(card.sector, 18, 'sector-header-icon')}
+                  <span>${esc(ASSET_NAMES[card.sector])}</span>
+                </span>
                 <span style="font-family:var(--font-mono);">Rp ${price}</span>
               </div>
+              ${
+                artUrl
+                  ? `
+                  <div class="market-card-art">
+                    <img src="${artUrl}" alt="${esc(actionInfo.title)}" loading="eager" />
+                  </div>
+                `
+                  : ''
+              }
               <div class="market-card-body">
                 <div class="market-card-action">${esc(actionInfo.title)}</div>
                 <div class="market-card-desc">${esc(actionInfo.shortDesc)}</div>
@@ -562,20 +599,54 @@ export function renderBroadcastStage(container, state, metadata, options, handle
           ${summary.slots
             .map((slot) => {
               const card = slot.finalCard;
+              const artUrl = ECONOMY_CARD_ART_URLS[card.color];
+              const animateFlip = shouldAnimateEconomyFlip(state);
+              const eventCardCls = slot.triggeredCrash
+                ? 'fx-crash-card'
+                : slot.triggeredSplit
+                ? 'fx-split-card'
+                : '';
               return `
-                <div class="eco-card eco-${esc(card.color)}">
-                  <div class="eco-card-head">
-                    <span>${esc(ASSET_NAMES[slot.sector])}</span>
-                    <span>${esc(ECO_COLOR_LABELS[card.color])}</span>
-                  </div>
-                  <div class="eco-card-body">
-                    <div class="eco-card-title">${esc(card.title)}</div>
-                    <div class="eco-card-effect">${esc(card.shortEffect)}</div>
-                    <div class="eco-card-desc">${esc(card.description)}</div>
-                    <div class="eco-price-delta">
-                      Harga: ${slot.priceBefore} → ${slot.priceAfter}
-                      ${slot.triggeredCrash ? '<span class="tag tag-red">CRASH!</span>' : ''}
-                      ${slot.triggeredSplit ? '<span class="tag tag-emerald">SPLIT ×2!</span>' : ''}
+                <div class="eco-flip-card ${animateFlip ? 'is-unflipped' : 'is-flipped'}">
+                  <div class="eco-flip-inner">
+                    <div class="eco-flip-back">
+                      <span class="eco-flip-back-label">${esc(ASSET_NAMES[slot.sector])}</span>
+                    </div>
+                    <div class="eco-flip-front eco-card eco-${esc(card.color)} ${eventCardCls}">
+                      <div class="eco-card-head">
+                        <span style="display:inline-flex; align-items:center; gap:5px;">
+                          ${getSectorIconImg(slot.sector, 17, 'sector-header-icon')}
+                          <span>${esc(ASSET_NAMES[slot.sector])}</span>
+                        </span>
+                        <span>${esc(ECO_COLOR_LABELS[card.color])}</span>
+                      </div>
+                      ${
+                        artUrl
+                          ? `
+                          <div class="eco-card-art">
+                            <img src="${artUrl}" alt="${esc(card.title)}" loading="eager" />
+                          </div>
+                        `
+                          : ''
+                      }
+                      <div class="eco-card-body">
+                        <div class="eco-card-title">${esc(card.title)}</div>
+                        <div class="eco-card-effect">${esc(card.shortEffect)}</div>
+                        <div class="eco-card-desc">${esc(card.description)}</div>
+                        <div class="eco-price-delta">
+                          Harga: ${slot.priceBefore} → ${slot.priceAfter}
+                          ${
+                            slot.triggeredCrash
+                              ? `<span class="tag tag-red" style="gap:4px;"><img src="${CRASH_ICON_URL}" alt="" width="14" height="14" /> CRASH!</span>`
+                              : ''
+                          }
+                          ${
+                            slot.triggeredSplit
+                              ? `<span class="tag tag-emerald" style="gap:4px;"><img src="${SPLIT_ICON_URL}" alt="" width="14" height="14" /> SPLIT ×2!</span>`
+                              : ''
+                          }
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -634,9 +705,12 @@ export function renderBroadcastStage(container, state, metadata, options, handle
     container.innerHTML = `
       <div class="surface-card stage-card">
         <div class="stage-header">
-          <div>
-            <p class="eyebrow">Pertandingan Selesai · Hasil Resmi</p>
-            <h2>Juara: ${esc(winner?.playerName ?? '-')} (${winner?.finalScore ?? 0} Koin Bersih)</h2>
+          <div style="display:flex; align-items:center; gap:12px;">
+            <img src="${TROPHY_ICON_URL}" alt="" width="44" height="44" style="flex-shrink:0;" />
+            <div>
+              <p class="eyebrow">Pertandingan Selesai · Hasil Resmi</p>
+              <h2>Juara: ${esc(winner?.playerName ?? '-')} (${winner?.finalScore ?? 0} Koin Bersih)</h2>
+            </div>
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
             ${
@@ -664,8 +738,9 @@ export function renderBroadcastStage(container, state, metadata, options, handle
                         ${esc(row.playerName)}
                         ${row.isBot ? '<span class="tag tag-blue">Bot</span>' : ''}
                       </div>
-                      <div style="font-family:var(--font-mono); font-size:1.12rem; font-weight:700;">
-                        ${row.finalScore} Koin
+                      <div style="display:flex; align-items:center; gap:6px; font-family:var(--font-mono); font-size:1.12rem; font-weight:700;">
+                        <img src="${COIN_ICON_URL}" alt="" width="18" height="18" />
+                        <span>${row.finalScore} Koin</span>
                       </div>
                     </div>
                   `;

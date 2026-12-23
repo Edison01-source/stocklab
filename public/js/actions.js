@@ -1,3 +1,13 @@
+import {
+  ACTION_CARD_ART_URLS,
+  COIN_ICON_URL,
+  CRASH_ICON_URL,
+  ECONOMY_CARD_ART_URLS,
+  SPLIT_ICON_URL,
+  TROPHY_ICON_URL,
+  getSectorIconImg,
+  shouldAnimateEconomyFlip,
+} from './fx.js';
 import { getLiveTimerValues, renderModalTimerBadgeHtml } from './timerUi.js';
 import {
   ASSET_COLORS,
@@ -176,6 +186,7 @@ function renderMarketCardTile(state, card, actionsMeta, options = {}) {
     shortDesc: '',
   };
   const price = getAssetPrice(state, card.sector);
+  const artUrl = ACTION_CARD_ART_URLS[card.action];
 
   return `
     <button
@@ -185,9 +196,21 @@ function renderMarketCardTile(state, card, actionsMeta, options = {}) {
       ${interactive ? '' : 'disabled'}
     >
       <div class="market-card-band" style="background:${ASSET_COLORS[card.sector]}">
-        <span>${esc(ASSET_NAMES[card.sector])}</span>
+        <span style="display:inline-flex; align-items:center; gap:5px;">
+          ${getSectorIconImg(card.sector, 18, 'sector-header-icon')}
+          <span>${esc(ASSET_NAMES[card.sector])}</span>
+        </span>
         <span style="font-family:var(--font-mono);">Rp ${price}</span>
       </div>
+      ${
+        artUrl
+          ? `
+          <div class="market-card-art">
+            <img src="${artUrl}" alt="${esc(actionInfo.title)}" loading="eager" />
+          </div>
+        `
+          : ''
+      }
       <div class="market-card-body">
         <div class="market-card-action">${esc(actionInfo.title)}</div>
         <div class="market-card-desc">${esc(actionInfo.shortDesc)}</div>
@@ -798,12 +821,15 @@ export function renderCardDecisionModal(container, state, metadata, card, modalS
     }
   }
 
+  const modalArtUrl = ACTION_CARD_ART_URLS[card.action];
+
   container.innerHTML = `
     <div class="modal-header">
       <div>
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
-          <span class="share-chip" style="background:${ASSET_COLORS[card.sector]}; display:inline-block;">
-            ${esc(ASSET_NAMES[card.sector])} · Harga ${getAssetPrice(state, card.sector)}
+          <span class="share-chip" style="background:${ASSET_COLORS[card.sector]}; display:inline-flex; align-items:center; gap:5px;">
+            ${getSectorIconImg(card.sector, 16, 'sector-header-icon')}
+            <span>${esc(ASSET_NAMES[card.sector])} · Harga ${getAssetPrice(state, card.sector)}</span>
           </span>
           ${renderModalTimerBadgeHtml()}
         </div>
@@ -811,6 +837,16 @@ export function renderCardDecisionModal(container, state, metadata, card, modalS
       </div>
       <button id="btn-close-action-modal" class="btn btn-ghost btn-sm" type="button">Batal</button>
     </div>
+
+    ${
+      modalArtUrl
+        ? `
+        <div class="modal-card-art">
+          <img src="${modalArtUrl}" alt="Ilustrasi ${esc(actionInfo.title)}" />
+        </div>
+      `
+        : ''
+    }
 
     <div class="modal-section">
       <h3 style="font-size:1rem; margin-bottom:4px;">Opsi 1 · Simpan sebagai Saham ${esc(ASSET_NAMES[card.sector])}</h3>
@@ -1221,30 +1257,64 @@ function renderEconomyStageHtml(state) {
         ${summary.slots
           .map((slot) => {
             const card = slot.finalCard;
+            const artUrl = ECONOMY_CARD_ART_URLS[card.color];
+            const animateFlip = shouldAnimateEconomyFlip(state);
+            const eventCardCls = slot.triggeredCrash
+              ? 'fx-crash-card'
+              : slot.triggeredSplit
+              ? 'fx-split-card'
+              : '';
             return `
-              <div class="eco-card eco-${esc(card.color)}">
-                <div class="eco-card-head">
-                  <span>${esc(ASSET_NAMES[slot.sector])}</span>
-                  <span>${esc(ECO_COLOR_LABELS[card.color])}</span>
-                </div>
-                <div class="eco-card-body">
-                  <div class="eco-card-title">${esc(card.title)}</div>
-                  <div class="eco-card-effect">${esc(card.shortEffect)}</div>
-                  ${
-                    slot.swappedFromSector
-                      ? `<span class="tag tag-purple">Tukar dari ${esc(ASSET_NAMES[slot.swappedFromSector])}</span>`
-                      : ''
-                  }
-                  ${
-                    slot.copiedFromSector
-                      ? `<span class="tag tag-purple">Salin ${esc(ASSET_NAMES[slot.copiedFromSector])}</span>`
-                      : ''
-                  }
-                  <div class="eco-card-desc">${esc(card.description)}</div>
-                  <div class="eco-price-delta">
-                    Harga: ${slot.priceBefore} → ${slot.priceAfter}
-                    ${slot.triggeredCrash ? '<span class="tag tag-red">CRASH!</span>' : ''}
-                    ${slot.triggeredSplit ? '<span class="tag tag-emerald">SPLIT ×2!</span>' : ''}
+              <div class="eco-flip-card ${animateFlip ? 'is-unflipped' : 'is-flipped'}">
+                <div class="eco-flip-inner">
+                  <div class="eco-flip-back">
+                    <span class="eco-flip-back-label">${esc(ASSET_NAMES[slot.sector])}</span>
+                  </div>
+                  <div class="eco-flip-front eco-card eco-${esc(card.color)} ${eventCardCls}">
+                    <div class="eco-card-head">
+                      <span style="display:inline-flex; align-items:center; gap:5px;">
+                        ${getSectorIconImg(slot.sector, 17, 'sector-header-icon')}
+                        <span>${esc(ASSET_NAMES[slot.sector])}</span>
+                      </span>
+                      <span>${esc(ECO_COLOR_LABELS[card.color])}</span>
+                    </div>
+                    ${
+                      artUrl
+                        ? `
+                        <div class="eco-card-art">
+                          <img src="${artUrl}" alt="${esc(card.title)}" loading="eager" />
+                        </div>
+                      `
+                        : ''
+                    }
+                    <div class="eco-card-body">
+                      <div class="eco-card-title">${esc(card.title)}</div>
+                      <div class="eco-card-effect">${esc(card.shortEffect)}</div>
+                      ${
+                        slot.swappedFromSector
+                          ? `<span class="tag tag-purple">Tukar dari ${esc(ASSET_NAMES[slot.swappedFromSector])}</span>`
+                          : ''
+                      }
+                      ${
+                        slot.copiedFromSector
+                          ? `<span class="tag tag-purple">Salin ${esc(ASSET_NAMES[slot.copiedFromSector])}</span>`
+                          : ''
+                      }
+                      <div class="eco-card-desc">${esc(card.description)}</div>
+                      <div class="eco-price-delta">
+                        Harga: ${slot.priceBefore} → ${slot.priceAfter}
+                        ${
+                          slot.triggeredCrash
+                            ? `<span class="tag tag-red" style="gap:4px;"><img src="${CRASH_ICON_URL}" alt="" width="14" height="14" /> CRASH!</span>`
+                            : ''
+                        }
+                        ${
+                          slot.triggeredSplit
+                            ? `<span class="tag tag-emerald" style="gap:4px;"><img src="${SPLIT_ICON_URL}" alt="" width="14" height="14" /> SPLIT ×2!</span>`
+                            : ''
+                        }
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1323,12 +1393,15 @@ function renderGameOverHtml(state) {
   return `
     <div class="surface-card stage-card">
       <div class="stage-header">
-        <div>
-          <p class="eyebrow">6 Minggu Selesai · Seluruh Koin Terbuka</p>
-          <h2>Pemenang: ${esc(winner?.playerName ?? '-')} (${winner?.finalScore ?? 0} Koin Bersih)</h2>
-          <p class="muted-text">
-            Seluruh saham tersisa otomatis dicairkan pada harga penutupan Minggu 6, lalu dikurangi 13 koin per kartu Utang.
-          </p>
+        <div style="display:flex; align-items:center; gap:12px;">
+          <img src="${TROPHY_ICON_URL}" alt="" width="44" height="44" style="flex-shrink:0;" />
+          <div>
+            <p class="eyebrow">6 Minggu Selesai · Seluruh Koin Terbuka</p>
+            <h2>Pemenang: ${esc(winner?.playerName ?? '-')} (${winner?.finalScore ?? 0} Koin Bersih)</h2>
+            <p class="muted-text">
+              Seluruh saham tersisa (termasuk Reksadana) otomatis dicairkan pada harga penutupan Minggu 6, lalu dikurangi 13 koin per kartu Utang.
+            </p>
+          </div>
         </div>
       </div>
 
@@ -1349,8 +1422,9 @@ function renderGameOverHtml(state) {
                       ${esc(row.playerName)}
                       ${row.isBot ? '<span class="tag tag-blue">Bot</span>' : ''}
                     </div>
-                    <div style="font-family:var(--font-mono); font-size:1.12rem; font-weight:700;">
-                      ${row.finalScore} Koin
+                    <div style="display:flex; align-items:center; gap:6px; font-family:var(--font-mono); font-size:1.12rem; font-weight:700;">
+                      <img src="${COIN_ICON_URL}" alt="" width="18" height="18" />
+                      <span>${row.finalScore} Koin</span>
                     </div>
                   </div>
                 `;
