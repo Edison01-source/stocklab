@@ -23,6 +23,11 @@ export function renderLobbyView(container, state, networkInfo, handlers) {
       url: currentLink,
     });
   }
+  const spectatorOrigin = baseLanUrls[0] ?? currentOrigin;
+  shareLinks.push({
+    label: 'Link Penonton / Proyektor (koin tetap rahasia)',
+    url: `${spectatorOrigin}/spectator?room=${state.roomCode}`,
+  });
 
   container.innerHTML = `
     <header class="entry-header">
@@ -34,6 +39,11 @@ export function renderLobbyView(container, state, networkInfo, handlers) {
         </div>
       </div>
       <div class="topbar-actions">
+        ${
+          (state.spectatorCount ?? 0) > 0
+            ? `<span class="tag tag-purple">Penonton: ${state.spectatorCount}</span>`
+            : ''
+        }
         <button id="btn-rules-lobby" class="btn btn-ghost" type="button">Panduan Aturan</button>
         <button id="btn-leave-lobby" class="btn btn-secondary" type="button">Keluar Room</button>
       </div>
@@ -76,7 +86,7 @@ export function renderLobbyView(container, state, networkInfo, handlers) {
         <div class="muted-text" style="font-size: 0.84rem;">
           <strong>Ringkasan Sesi:</strong> Modal awal <strong>15 koin</strong> (rahasia) ·
           <strong>6 Minggu</strong> · 4 Sektor diacak + Reksadana di tengah ·
-          Urutan fase: <strong>Bidding → Bursa → Jual → Ekonomi</strong>.
+          Urutan fase: <strong>Buka Kartu → Bidding → Bursa → Jual → Ekonomi</strong>.
         </div>
       </section>
 

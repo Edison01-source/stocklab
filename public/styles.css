@@ -228,8 +228,8 @@ select:focus {
 /* Toast Notifications */
 .toast-container {
   position: fixed;
-  top: 16px;
-  right: 16px;
+  bottom: 20px;
+  right: 20px;
   z-index: 2000;
   display: flex;
   flex-direction: column;
@@ -1507,6 +1507,27 @@ select:focus {
 .rule-box h4 {
   font-size: 0.92rem;
   margin-bottom: 4px;
+}
+
+/* ================= JUDGE / SPECTATOR EXTRAS ================= */
+.judge-audit-card {
+  border-color: #d9b86c;
+  background: linear-gradient(180deg, #fffdf7 0%, #fcf8ec 100%);
+}
+
+.judge-spoiler-box {
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--purple-card);
+  background: var(--purple-soft);
+  font-size: 0.86rem;
+}
+
+.judge-spoiler-box summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--purple-card);
+  user-select: none;
 }
 
 /* ================= RESPONSIVE ================= */

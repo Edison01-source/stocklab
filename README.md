@@ -30,6 +30,10 @@ Dibangun dengan **TypeScript (Node.js 22+ native)** dan **Vanilla HTML/CSS/JS** 
 5. **Testing sendiri di 1 laptop:**
    - Buka 3 tab browser ke `http://localhost:3000` (setiap tab punya sesi terpisah via `sessionStorage`), **atau**
    - Klik **"+ Tambah Bot AI"** di dalam Lobby untuk langsung bermain melawan Bot!
+6. **Mode Penonton / Proyektor & Panel Juri Lomba (Sisi Server):**
+   - **Penonton / Layar Proyektor Publik:** buka `http://localhost:3000/spectator` (atau lewat tombol **Penonton / Juri** di pojok kanan atas halaman utama). Koin & bid rahasia pemain tetap disembunyikan oleh server sehingga aman ditampilkan di proyektor.
+   - **Panel Juri Lomba (Audit Penuh):** buka link 1-klik `http://localhost:3000/juri?key=<KODE>` yang tampil di terminal server saat `npm start` (atau masukkan **Kode Akses Juri** di halaman `/spectator`). Juri dapat melihat klasemen kekayaan bersih sementara, koin & bid aktif, intipan *Info Bursa*, spoiler 4 kartu ekonomi, toggle **Mode Proyektor**, kontrol lanjut Fase Ekonomi, serta **Export CSV / JSON**.
+   - Untuk memakai kode juri tetap selama acara lomba, jalankan dengan variabel lingkungan `JUDGE_KEY`, misalnya: `JUDGE_KEY=LOMBA26 npm start`.
 
 ### Menjalankan Tes Otomatis
 ```bash

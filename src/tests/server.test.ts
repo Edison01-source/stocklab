@@ -126,4 +126,124 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
       await app.close();
     }
   });
+
+  it('supports Public Spectator (strictly hiding coins) and authenticated Server Judge (full audit + live bids + upcoming economy)', async () => {
+    const app = createStocklabServer(0, 'JURI99');
+    await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const port = (app.server.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const wsUrl = `ws://127.0.0.1:${port}/ws`;
+
+    const p1 = new TestWsClient(wsUrl);
+    const p2 = new TestWsClient(wsUrl);
+    const p3 = new TestWsClient(wsUrl);
+    const pubSpec = new TestWsClient(wsUrl);
+    const judgeSpec = new TestWsClient(wsUrl);
+
+    try {
+      // Verifikasi halaman /spectator & /juri dan endpoint /api/judge/verify
+      const specPage = await fetch(`${baseUrl}/spectator`);
+      assert.equal(specPage.status, 200);
+      const juriPage = await fetch(`${baseUrl}/juri`);
+      assert.equal(juriPage.status, 200);
+
+      const badVerify = await (await fetch(`${baseUrl}/api/judge/verify?key=SALAH`)).json() as { valid: boolean };
+      assert.equal(badVerify.valid, false);
+      const okVerify = await (await fetch(`${baseUrl}/api/judge/verify?key=juri99`)).json() as { valid: boolean };
+      assert.equal(okVerify.valid, true);
+
+      await Promise.all([
+        p1.waitOpen(),
+        p2.waitOpen(),
+        p3.waitOpen(),
+        pubSpec.waitOpen(),
+        judgeSpec.waitOpen(),
+      ]);
+
+      p1.send('create_room', { playerName: 'Andi' });
+      const s1 = await p1.nextMessage((m) => m.type === 'session_joined');
+      const roomCode = String(s1.roomCode);
+
+      p2.send('join_room', { roomCode, playerName: 'Budi' });
+      await p2.nextMessage((m) => m.type === 'session_joined');
+
+      p3.send('join_room', { roomCode, playerName: 'Citra' });
+      await p3.nextMessage((m) => m.type === 'session_joined');
+
+      // Cek /api/rooms menampilkan room aktif
+      const roomsRes = await (await fetch(`${baseUrl}/api/rooms`)).json() as {
+        rooms: Array<{ roomCode: string; playerCount: number }>;
+      };
+      assert.equal(roomsRes.rooms.length, 1);
+      assert.equal(roomsRes.rooms[0].roomCode, roomCode);
+
+      // Mulai game (masuk Fase Bidding dengan 6 kartu terbuka)
+      p1.send('start_game');
+      await p1.nextMessage(
+        (m) => m.type === 'state_update' && (m.state as { phase: string }).phase === 'bidding'
+      );
+
+      // P1 masukkan bid rahasia 4 koin (P2 & P3 belum bid)
+      p1.send('submit_bid', { amount: 4 });
+      await p1.nextMessage((m) => m.type === 'state_update');
+
+      // 1) Penonton Publik mencoba pakai kode juri salah -> wajib ditolak!
+      pubSpec.send('watch_room', { roomCode, judgeKey: 'WRONG1' });
+      const errMsg = await pubSpec.nextMessage((m) => m.type === 'error');
+      assert.match(String(errMsg.message), /Kode Akses Juri tidak valid/);
+
+      // 2) Penonton Publik masuk tanpa judgeKey -> koin & bid tetap RAHASIA!
+      pubSpec.send('watch_room', { roomCode });
+      const joinedPub = await pubSpec.nextMessage((m) => m.type === 'spectator_joined');
+      assert.equal(joinedPub.mode, 'public');
+
+      const pubStateMsg = await pubSpec.nextMessage((m) => m.type === 'state_update');
+      const pubState = pubStateMsg.state as {
+        players: Array<{ coins: number | null }>;
+        isJudgeView?: boolean;
+        judgeData?: unknown;
+        spectatorCount: number;
+      };
+      assert.equal(pubState.isJudgeView, undefined);
+      assert.equal(pubState.judgeData, undefined);
+      assert.equal(pubState.spectatorCount, 1);
+      for (const pl of pubState.players) {
+        assert.equal(pl.coins, null, 'Penonton publik tidak boleh menerima koin pemain');
+      }
+
+      // Penonton publik dilarang memakai kontrol juri
+      pubSpec.send('judge_advance_economy');
+      const forbiddenMsg = await pubSpec.nextMessage((m) => m.type === 'error');
+      assert.match(String(forbiddenMsg.message), /Hanya Juri terverifikasi/);
+
+      // 3) Juri Lomba masuk dengan Kode Akses Juri yang benar -> dapat audit lengkap!
+      judgeSpec.send('watch_room', { roomCode, judgeKey: 'JURI99' });
+      const joinedJudge = await judgeSpec.nextMessage((m) => m.type === 'spectator_joined');
+      assert.equal(joinedJudge.mode, 'judge');
+
+      const judgeStateMsg = await judgeSpec.nextMessage((m) => m.type === 'state_update');
+      const judgeState = judgeStateMsg.state as {
+        isJudgeView: boolean;
+        spectatorCount: number;
+        judgeData: {
+          playersAudit: Array<{ name: string; coins: number; currentBid: number | null; estimatedNetWorth: number }>;
+          upcomingEconomyCards: Array<{ sector: string }>;
+        };
+      };
+      assert.equal(judgeState.isJudgeView, true);
+      assert.equal(judgeState.spectatorCount, 2);
+      const andiAudit = judgeState.judgeData.playersAudit.find((a) => a.name === 'Andi')!;
+      assert.equal(andiAudit.coins, 15);
+      assert.equal(andiAudit.currentBid, 4, 'Juri melihat bid rahasia Andi sebelum dibuka');
+      assert.equal(andiAudit.estimatedNetWorth, 15);
+      assert.equal(judgeState.judgeData.upcomingEconomyCards.length, 4);
+    } finally {
+      p1.close();
+      p2.close();
+      p3.close();
+      pubSpec.close();
+      judgeSpec.close();
+      await app.close();
+    }
+  });
 });

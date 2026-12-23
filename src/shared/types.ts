@@ -262,4 +262,44 @@ export interface PublicGameState {
   } | null;
   logs: GameLogEntry[];
   finalStandings: FinalStanding[];
+  spectatorCount?: number;
+}
+
+export type SpectatorMode = 'public' | 'judge';
+
+export interface JudgePlayerAudit {
+  id: string;
+  name: string;
+  avatarColor: string;
+  isBot: boolean;
+  connected: boolean;
+  turnRank: number;
+  coins: number;
+  currentBid: number | null;
+  debts: number;
+  debtPenalty: number;
+  portfolioValue: number;
+  estimatedNetWorth: number;
+  shares: Record<AssetId, number>;
+  peekedEconomy: PeekedEconomyItem[] | null;
+}
+
+export interface JudgeGameState extends PublicGameState {
+  isJudgeView: true;
+  judgeData: {
+    playersAudit: JudgePlayerAudit[];
+    upcomingEconomyCards: PeekedEconomyItem[];
+    fullLogs: GameLogEntry[];
+  };
+}
+
+export interface RoomListItem {
+  roomCode: string;
+  phase: GamePhase;
+  week: number;
+  maxWeeks: number;
+  playerCount: number;
+  spectatorCount: number;
+  playerNames: string[];
+  lastActivityAt: number;
 }

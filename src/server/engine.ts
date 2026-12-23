@@ -24,7 +24,10 @@ import type {
   FinalStanding,
   GameLogEntry,
   GameState,
+  JudgeGameState,
+  JudgePlayerAudit,
   MarketCard,
+  PeekedEconomyItem,
   PlayerState,
   PublicGameState,
   PublicPlayerView,
@@ -99,8 +102,8 @@ export function pushLog(
     text,
     tone,
   });
-  if (state.logs.length > 80) {
-    state.logs.length = 80;
+  if (state.logs.length > 250) {
+    state.logs.length = 250;
   }
 }
 
@@ -1555,5 +1558,79 @@ export function getPublicGameStateForPlayer(
       : null,
     logs: state.logs.slice(0, 45),
     finalStandings: state.finalStandings,
+    spectatorCount: 0,
   };
 }
+
+/**
+ * Memungkinkan Juri Lomba (terautentikasi sisi server) melanjutkan dari Fase Ekonomi
+ * bila ada perangkat pemain yang tertahan.
+ */
+export function forceEconomyContinueByJudge(state: GameState): void {
+  if (state.phase !== 'economy' || !state.lastEconomySummary) {
+    throw new Error('Hanya dapat melanjutkan saat berada di Fase Ekonomi.');
+  }
+  pushLog(state, 'Juri Lomba melanjutkan permainan ke fase berikutnya.', 'special');
+  confirmEconomyContinue(state, state.hostId, true);
+}
+
+/**
+ * State khusus Juri Lomba (sisi server): hanya dikirim ke klien yang terverifikasi Kode Akses Juri.
+ * Memuat seluruh koin asli, bid aktif, intipan Info Bursa, estimasi kekayaan bersih,
+ * serta 4 kartu ekonomi minggu ini yang akan terbuka.
+ */
+export function getJudgeGameState(state: GameState): JudgeGameState {
+  const base = getPublicGameStateForPlayer(state, null);
+
+  const playersAudit: JudgePlayerAudit[] = state.players.map((p) => {
+    let portfolioValue = 0;
+    for (const asset of ASSET_IDS) {
+      portfolioValue += p.shares[asset] * getAssetPrice(state, asset);
+    }
+    const debtPenalty = p.debts * DEBT_REPAYMENT;
+    const estimatedNetWorth = p.coins + portfolioValue - debtPenalty;
+
+    return {
+      id: p.id,
+      name: p.name,
+      avatarColor: p.avatarColor,
+      isBot: p.isBot,
+      connected: p.connected,
+      turnRank: state.turnOrder.indexOf(p.id) + 1,
+      coins: p.coins,
+      currentBid: p.currentBid,
+      debts: p.debts,
+      debtPenalty,
+      portfolioValue,
+      estimatedNetWorth,
+      shares: { ...p.shares },
+      peekedEconomy: p.peekedEconomy
+        ? p.peekedEconomy.map((item) => ({ ...item }))
+        : null,
+    };
+  });
+
+  playersAudit.sort((a, b) => b.estimatedNetWorth - a.estimatedNetWorth);
+
+  const upcomingEconomyCards: PeekedEconomyItem[] =
+    state.phase === 'bidding' || state.phase === 'action' || state.phase === 'sell'
+      ? state.sectorOrder
+          .map((sector, idx) => {
+            const ecoCard = state.economyDeck[idx];
+            if (!ecoCard) return null;
+            return { slotIndex: idx, sector, card: ecoCard };
+          })
+          .filter((x): x is PeekedEconomyItem => x !== null)
+      : [];
+
+  return {
+    ...base,
+    isJudgeView: true,
+    judgeData: {
+      playersAudit,
+      upcomingEconomyCards,
+      fullLogs: [...state.logs],
+    },
+  };
+}
+

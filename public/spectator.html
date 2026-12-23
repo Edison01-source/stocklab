@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Stocklab — Panel Penonton &amp; Juri Lomba</title>
+  <meta
+    name="description"
+    content="Layar penonton publik dan panel audit juri lomba Stocklab by Money Lab sisi server."
+  />
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230F5C46'/%3E%3Ctext x='32' y='42' text-anchor='middle' font-family='sans-serif' font-weight='700' font-size='28' fill='%23F6E7C1'%3ESL%3C/text%3E%3C/svg%3E"
+  />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="spectator-app" class="app-shell">
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <!-- Room Directory & Role Picker -->
+    <section id="spec-picker" class="entry-view">
+      <header class="entry-header">
+        <div class="brand-lockup">
+          <div class="brand-emblem" aria-hidden="true">SL</div>
+          <div>
+            <h1 class="brand-title">STOCKLAB · PENONTON &amp; JURI</h1>
+            <p class="brand-subtitle">Layar Siaran Publik &amp; Panel Audit Juri Lomba (Sisi Server)</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button id="btn-spec-rules-picker" class="btn btn-ghost btn-sm" type="button">
+            Panduan Aturan
+          </button>
+          <a href="/" class="btn btn-secondary btn-sm">← Halaman Pemain</a>
+        </div>
+      </header>
+
+      <div class="entry-grid">
+        <!-- Active Rooms Directory -->
+        <section class="surface-card lobby-card">
+          <div class="panel-title-row">
+            <div>
+              <h2>Daftar Room Aktif di Server</h2>
+              <p class="muted-text" style="font-size:0.84rem;">
+                Klik room yang sedang berlangsung untuk langsung memantau pertandingan secara real-time.
+              </p>
+            </div>
+            <button id="btn-refresh-rooms" class="btn btn-ghost btn-sm" type="button">
+              Muat Ulang
+            </button>
+          </div>
+
+          <div id="rooms-directory" class="roster-list" style="margin-top:14px;">
+            <p class="muted-text">Memuat daftar room...</p>
+          </div>
+
+          <div class="divider-row" style="margin:16px 0;"><span>atau masukkan kode room manual</span></div>
+
+          <div class="join-row">
+            <input
+              id="input-spec-room"
+              type="text"
+              maxlength="6"
+              placeholder="KODE ROOM"
+              class="mono-input uppercase-input"
+            />
+            <button id="btn-watch-manual" class="btn btn-primary" type="button">
+              Tonton Room
+            </button>
+          </div>
+        </section>
+
+        <!-- Role & Judge Key Verification Card -->
+        <aside class="surface-card lobby-card">
+          <div class="connection-badge" id="ws-status-spec">
+            <span class="status-dot"></span>
+            <span class="status-label">Menghubungkan server...</span>
+          </div>
+
+          <div id="role-status-box" class="modal-section" style="margin-bottom:16px;"></div>
+
+          <div class="form-group">
+            <label for="input-judge-key">Kode Akses Juri Lomba (Khusus Server)</label>
+            <p class="muted-text" style="font-size:0.8rem; margin-bottom:8px;">
+              Biarkan kosong untuk <strong>Mode Penonton Publik</strong> (koin tetap rahasia, aman untuk proyektor).
+              Masukkan kode dari terminal server untuk membuka <strong>Panel Juri Lomba</strong> (audit koin, bid aktif, &amp; spoiler kartu ekonomi).
+            </p>
+            <div class="join-row">
+              <input
+                id="input-judge-key"
+                type="password"
+                maxlength="32"
+                placeholder="Kode dari terminal server"
+                class="mono-input uppercase-input"
+                autocomplete="off"
+              />
+              <button id="btn-verify-judge" class="btn btn-gold" type="button">
+                Verifikasi
+              </button>
+            </div>
+          </div>
+
+          <button id="btn-clear-judge" class="btn btn-ghost btn-sm btn-full hidden" type="button">
+            Kunci Kembali ke Mode Penonton Publik
+          </button>
+
+          <p class="tip-footnote">
+            Keamanan lomba: pemain biasa di jaringan Wi-Fi tidak bisa membuka data koin lawan tanpa Kode Akses Juri yang hanya tampil di terminal server.
+          </p>
+        </aside>
+      </div>
+    </section>
+
+    <!-- Live Spectator / Judge Match Broadcast View -->
+    <section id="spec-live" class="game-view hidden">
+      <header id="spec-topbar" class="game-topbar"></header>
+
+      <main class="tabletop-main">
+        <!-- 5-Column Price Track Board -->
+        <section id="spec-price-board" class="price-board" aria-label="Papan Harga Saham"></section>
+
+        <!-- Judge Audit Strip (Only visible in authenticated Judge mode when projector shield is OFF) -->
+        <section id="spec-judge-panel" class="hidden" style="margin-bottom:18px;"></section>
+
+        <!-- Two-Column Workspace -->
+        <div class="workspace-grid">
+          <section id="spec-stage" class="phase-stage" aria-label="Status Pertandingan"></section>
+
+          <aside class="side-column">
+            <section id="spec-players" class="surface-card players-panel" aria-label="Daftar Pemain"></section>
+            <section id="spec-logs" class="surface-card log-panel" aria-label="Audit Log Pertandingan"></section>
+          </aside>
+        </div>
+      </main>
+    </section>
+
+    <!-- Rules Modal -->
+    <div id="rules-modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div id="rules-modal-content" class="modal-dialog modal-wide"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/js/spectator.js"></script>
+</body>
+</html>

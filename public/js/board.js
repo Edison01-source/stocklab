@@ -20,7 +20,7 @@ export function renderTopBar(container, state, uiState, handlers) {
       <div>
         <div class="phase-label">${esc(PHASE_LABELS[state.phase] ?? state.phase)}</div>
         <div style="font-size:0.78rem; color:var(--ink-muted);">
-          Room <strong>${esc(state.roomCode)}</strong> · Deck Bursa: ${state.marketDeckCount} · Deck Ekonomi: ${state.economyDeckCount}
+          Room <strong>${esc(state.roomCode)}</strong> · Deck Bursa: ${state.marketDeckCount} · Deck Ekonomi: ${state.economyDeckCount}${(state.spectatorCount ?? 0) > 0 ? ` · Penonton: ${state.spectatorCount}` : ''}
         </div>
       </div>
     </div>

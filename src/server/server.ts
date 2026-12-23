@@ -34,8 +34,11 @@ export function getLanIpAddresses(): string[] {
   return ips;
 }
 
-export function createStocklabServer(port = Number(process.env.PORT ?? 3000)) {
-  const roomManager = new RoomManager();
+export function createStocklabServer(
+  port = Number(process.env.PORT ?? 3000),
+  judgeKey = process.env.JUDGE_KEY
+) {
+  const roomManager = new RoomManager(judgeKey);
 
   const server = http.createServer(async (req, res) => {
     const parsedUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
@@ -84,7 +87,22 @@ export function createStocklabServer(port = Number(process.env.PORT ?? 3000)) {
       return;
     }
 
-    // Cek status room
+    // Verifikasi Kode Akses Juri (hanya diketahui dari terminal sisi server)
+    if (pathname === '/api/judge/verify') {
+      const key = parsedUrl.searchParams.get('key') ?? '';
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ valid: roomManager.verifyJudgeKey(key) }));
+      return;
+    }
+
+    // Daftar seluruh room aktif untuk panel Penonton / Juri Lomba
+    if (pathname === '/api/rooms') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ rooms: roomManager.listRooms() }));
+      return;
+    }
+
+    // Cek status satu room
     const roomMatch = pathname.match(/^\/api\/rooms\/([A-Za-z0-9]+)$/);
     if (roomMatch) {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -92,8 +110,16 @@ export function createStocklabServer(port = Number(process.env.PORT ?? 3000)) {
       return;
     }
 
-    // Static file server dari folder public/
-    const relPath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+    // Rute khusus Penonton / Spectator / Juri Lomba
+    let relPath: string;
+    if (pathname === '/') {
+      relPath = 'index.html';
+    } else if (pathname === '/spectator' || pathname === '/juri' || pathname === '/judge') {
+      relPath = 'spectator.html';
+    } else {
+      relPath = pathname.replace(/^\/+/, '');
+    }
+
     const resolved = path.resolve(PUBLIC_DIR, relPath);
     if (!resolved.startsWith(PUBLIC_DIR)) {
       res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -126,7 +152,7 @@ export function createStocklabServer(port = Number(process.env.PORT ?? 3000)) {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   };
 
-  return { server, wss, roomManager, close };
+  return { server, wss, roomManager, judgeKey: roomManager.judgeKey, close };
 }
 
 // Jalankan server hanya jika file ini dieksekusi langsung
@@ -137,26 +163,33 @@ const isMain =
 if (isMain) {
   const port = Number(process.env.PORT ?? 3000);
   const host = process.env.HOST ?? '0.0.0.0';
-  const { server } = createStocklabServer(port);
+  const { server, judgeKey } = createStocklabServer(port);
 
   server.listen(port, host, () => {
     const lanIps = getLanIpAddresses();
     console.log('');
-    console.log('======================================================');
-    console.log('  STOCKLAB BY MONEY LAB — LOCAL MULTIPLAYER SERVER');
-    console.log('======================================================');
-    console.log(`  Laptop ini : http://localhost:${port}`);
+    console.log('==============================================================');
+    console.log('  STOCKLAB BY MONEY LAB — LOCAL MULTIPLAYER & JURI SERVER');
+    console.log('==============================================================');
+    console.log(`  Pemain (Laptop)   : http://localhost:${port}`);
     if (lanIps.length > 0) {
       for (const ip of lanIps) {
-        console.log(`  Wi-Fi/LAN  : http://${ip}:${port}`);
+        console.log(`  Pemain (Wi-Fi)    : http://${ip}:${port}`);
       }
     } else {
-      console.log('  Wi-Fi/LAN  : (tidak terdeteksi IPv4 non-loopback)');
+      console.log('  Pemain (Wi-Fi)    : (tidak terdeteksi IPv4 non-loopback)');
     }
-    console.log('------------------------------------------------------');
-    console.log('  Tips: Buka alamat Wi-Fi/LAN di HP teman (1 Wi-Fi),');
-    console.log('  atau buka beberapa tab browser untuk simulasi lokal.');
-    console.log('======================================================');
+    console.log('--------------------------------------------------------------');
+    console.log(`  PENONTON / LAYAR  : http://localhost:${port}/spectator`);
+    if (lanIps.length > 0) {
+      console.log(`  PENONTON (Wi-Fi)  : http://${lanIps[0]}:${port}/spectator`);
+    }
+    console.log(`  JURI LOMBA (1x)   : http://localhost:${port}/juri?key=${judgeKey}`);
+    console.log(`  Kode Akses Juri   : ${judgeKey}  (rahasia · khusus sisi server)`);
+    console.log('--------------------------------------------------------------');
+    console.log('  Tips: Set JUDGE_KEY=RAHASIA sebelum npm start jika ingin');
+    console.log('  menggunakan kode juri tetap selama acara lomba.');
+    console.log('==============================================================');
     console.log('');
   });
 }

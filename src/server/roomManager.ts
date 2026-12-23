@@ -2,13 +2,17 @@ import crypto from 'node:crypto';
 import type {
   ActionPlayPayload,
   GameState,
+  RoomListItem,
   SellOrderPayload,
+  SpectatorMode,
 } from '../shared/types.ts';
 import {
   addPlayerToLobby,
   confirmEconomyContinue,
   createInitialGameState,
+  forceEconomyContinueByJudge,
   getActivePlayerId,
+  getJudgeGameState,
   getPublicGameStateForPlayer,
   playActionTurn,
   removePlayerFromLobby,
@@ -25,11 +29,18 @@ interface ClientSession {
   client: WsClient;
   roomCode: string | null;
   playerId: string | null;
+  spectatorMode: SpectatorMode | null;
+}
+
+interface SpectatorEntry {
+  client: WsClient;
+  mode: SpectatorMode;
 }
 
 interface RoomRecord {
   state: GameState;
   clients: Map<string, WsClient>; // playerId -> WsClient
+  spectators: Map<string, SpectatorEntry>; // client.id -> SpectatorEntry
   botTimer: NodeJS.Timeout | null;
   lastActivityAt: number;
 }
@@ -40,13 +51,22 @@ export class RoomManager {
   private rooms = new Map<string, RoomRecord>();
   private sessions = new Map<string, ClientSession>(); // client.id -> session
   private cleanupTimer: NodeJS.Timeout;
+  public readonly judgeKey: string;
 
-  constructor() {
+  constructor(judgeKey?: string) {
+    this.judgeKey =
+      (judgeKey?.trim().toUpperCase()) ||
+      crypto.randomBytes(3).toString('hex').toUpperCase();
+
     // Bersihkan room kosong yang idle lebih dari 2 jam
     this.cleanupTimer = setInterval(() => {
       const now = Date.now();
       for (const [code, room] of this.rooms.entries()) {
-        if (room.clients.size === 0 && now - room.lastActivityAt > 2 * 60 * 60 * 1000) {
+        if (
+          room.clients.size === 0 &&
+          room.spectators.size === 0 &&
+          now - room.lastActivityAt > 2 * 60 * 60 * 1000
+        ) {
           if (room.botTimer) clearTimeout(room.botTimer);
           this.rooms.delete(code);
         }
@@ -55,10 +75,19 @@ export class RoomManager {
     this.cleanupTimer.unref();
   }
 
+  public verifyJudgeKey(candidate: string): boolean {
+    const clean = candidate.trim().toUpperCase();
+    const expectedBuf = Buffer.from(this.judgeKey, 'utf8');
+    const actualBuf = Buffer.from(clean, 'utf8');
+    if (expectedBuf.length !== actualBuf.length) return false;
+    return crypto.timingSafeEqual(expectedBuf, actualBuf);
+  }
+
   public getRoomSummary(roomCode: string): {
     exists: boolean;
     phase?: string;
     playerCount?: number;
+    spectatorCount?: number;
   } {
     const room = this.rooms.get(roomCode.toUpperCase());
     if (!room) return { exists: false };
@@ -66,7 +95,26 @@ export class RoomManager {
       exists: true,
       phase: room.state.phase,
       playerCount: room.state.players.length,
+      spectatorCount: room.spectators.size,
     };
+  }
+
+  public listRooms(): RoomListItem[] {
+    const list: RoomListItem[] = [];
+    for (const room of this.rooms.values()) {
+      list.push({
+        roomCode: room.state.roomCode,
+        phase: room.state.phase,
+        week: room.state.week,
+        maxWeeks: room.state.maxWeeks,
+        playerCount: room.state.players.length,
+        spectatorCount: room.spectators.size,
+        playerNames: room.state.players.map((p) => p.name),
+        lastActivityAt: room.lastActivityAt,
+      });
+    }
+    list.sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+    return list;
   }
 
   public attachClient(client: WsClient): void {
@@ -74,6 +122,7 @@ export class RoomManager {
       client,
       roomCode: null,
       playerId: null,
+      spectatorMode: null,
     };
     this.sessions.set(client.id, session);
 
@@ -132,8 +181,28 @@ export class RoomManager {
             String(payload.reconnectToken ?? '')
           );
           break;
+        case 'list_rooms':
+          session.client.sendJson({
+            type: 'rooms_list',
+            rooms: this.listRooms(),
+          });
+          break;
+        case 'watch_room':
+          this.handleWatchRoom(
+            session,
+            String(payload.roomCode ?? ''),
+            payload.judgeKey !== undefined ? String(payload.judgeKey) : ''
+          );
+          break;
+        case 'stop_watching':
+          this.detachFromCurrentRoom(session, true);
+          session.client.sendJson({ type: 'spectator_left' });
+          break;
+        case 'judge_advance_economy':
+          this.handleJudgeAdvanceEconomy(session);
+          break;
         case 'add_bot':
-          this.withRoom(session, (room, playerId) => {
+          this.withPlayerRoom(session, (room, playerId) => {
             this.assertHost(room, playerId);
             const used = new Set(room.state.players.map((p) => p.name));
             const botName =
@@ -144,7 +213,7 @@ export class RoomManager {
           });
           break;
         case 'remove_player':
-          this.withRoom(session, (room, playerId) => {
+          this.withPlayerRoom(session, (room, playerId) => {
             this.assertHost(room, playerId);
             const targetId = String(payload.targetPlayerId ?? '');
             if (targetId === playerId) {
@@ -163,7 +232,7 @@ export class RoomManager {
           });
           break;
         case 'start_game':
-          this.withRoom(session, (room, playerId) => {
+          this.withPlayerRoom(session, (room, playerId) => {
             this.assertHost(room, playerId);
             startGame(room.state);
             this.broadcastRoomState(room);
@@ -171,13 +240,13 @@ export class RoomManager {
           });
           break;
         case 'take_debt':
-          this.withRoom(session, (room, playerId) => {
+          this.withPlayerRoom(session, (room, playerId) => {
             takeDebt(room.state, playerId);
             this.broadcastRoomState(room);
           });
           break;
         case 'submit_bid':
-          this.withRoom(session, (room, playerId) => {
+          this.withPlayerRoom(session, (room, playerId) => {
             const amount = Number(payload.amount);
             submitBid(room.state, playerId, amount);
             this.broadcastRoomState(room);
@@ -185,7 +254,7 @@ export class RoomManager {
           });
           break;
         case 'play_action':
-          this.withRoom(session, (room, playerId) => {
+          this.withPlayerRoom(session, (room, playerId) => {
             playActionTurn(
               room.state,
               playerId,
@@ -196,7 +265,7 @@ export class RoomManager {
           });
           break;
         case 'submit_sell':
-          this.withRoom(session, (room, playerId) => {
+          this.withPlayerRoom(session, (room, playerId) => {
             const orders = (payload.orders ?? {}) as SellOrderPayload;
             submitSellOrder(room.state, playerId, orders);
             this.broadcastRoomState(room);
@@ -204,7 +273,7 @@ export class RoomManager {
           });
           break;
         case 'confirm_economy':
-          this.withRoom(session, (room, playerId) => {
+          this.withPlayerRoom(session, (room, playerId) => {
             const forceByHost = Boolean(payload.forceByHost);
             confirmEconomyContinue(room.state, playerId, forceByHost);
             this.broadcastRoomState(room);
@@ -212,7 +281,7 @@ export class RoomManager {
           });
           break;
         case 'restart_lobby':
-          this.withRoom(session, (room, playerId) => {
+          this.withPlayerRoom(session, (room, playerId) => {
             this.assertHost(room, playerId);
             if (room.botTimer) {
               clearTimeout(room.botTimer);
@@ -235,19 +304,75 @@ export class RoomManager {
     }
   }
 
+  private handleWatchRoom(
+    session: ClientSession,
+    rawRoomCode: string,
+    rawJudgeKey: string
+  ): void {
+    const code = rawRoomCode.trim().toUpperCase();
+    if (!code) {
+      throw new Error('Masukkan kode room yang ingin ditonton.');
+    }
+    const room = this.rooms.get(code);
+    if (!room) {
+      throw new Error(`Room "${code}" tidak ditemukan.`);
+    }
+
+    let mode: SpectatorMode = 'public';
+    const trimmedKey = rawJudgeKey.trim();
+    if (trimmedKey.length > 0) {
+      if (!this.verifyJudgeKey(trimmedKey)) {
+        throw new Error(
+          'Kode Akses Juri tidak valid. Periksa Kode Akses Juri pada terminal server.'
+        );
+      }
+      mode = 'judge';
+    }
+
+    this.detachFromCurrentRoom(session, true);
+
+    room.spectators.set(session.client.id, { client: session.client, mode });
+    room.lastActivityAt = Date.now();
+    session.roomCode = code;
+    session.playerId = null;
+    session.spectatorMode = mode;
+
+    session.client.sendJson({
+      type: 'spectator_joined',
+      roomCode: code,
+      mode,
+    });
+    this.broadcastRoomState(room);
+  }
+
+  private handleJudgeAdvanceEconomy(session: ClientSession): void {
+    if (session.spectatorMode !== 'judge' || !session.roomCode) {
+      throw new Error('Hanya Juri terverifikasi yang dapat menjalankan kontrol ini.');
+    }
+    const room = this.rooms.get(session.roomCode);
+    if (!room) {
+      throw new Error('Room tidak ditemukan.');
+    }
+    forceEconomyContinueByJudge(room.state);
+    room.lastActivityAt = Date.now();
+    this.broadcastRoomState(room);
+    this.scheduleBots(room);
+  }
+
   private handleCreateRoom(session: ClientSession, playerName: string): void {
     const clean = playerName.trim();
     if (!clean) {
       throw new Error('Masukkan nama pemain terlebih dahulu.');
     }
 
-    this.detachFromCurrentRoom(session);
+    this.detachFromCurrentRoom(session, true);
 
     const code = this.generateRoomCode();
     const { state, host } = createInitialGameState(code, clean);
     const room: RoomRecord = {
       state,
       clients: new Map([[host.id, session.client]]),
+      spectators: new Map(),
       botTimer: null,
       lastActivityAt: Date.now(),
     };
@@ -255,6 +380,7 @@ export class RoomManager {
 
     session.roomCode = code;
     session.playerId = host.id;
+    session.spectatorMode = null;
 
     session.client.sendJson({
       type: 'session_joined',
@@ -276,7 +402,7 @@ export class RoomManager {
       throw new Error(`Room "${code}" tidak ditemukan.`);
     }
 
-    this.detachFromCurrentRoom(session);
+    this.detachFromCurrentRoom(session, true);
 
     const player = addPlayerToLobby(room.state, playerName, false);
     room.clients.set(player.id, session.client);
@@ -284,6 +410,7 @@ export class RoomManager {
 
     session.roomCode = code;
     session.playerId = player.id;
+    session.spectatorMode = null;
 
     session.client.sendJson({
       type: 'session_joined',
@@ -321,13 +448,14 @@ export class RoomManager {
       return;
     }
 
-    this.detachFromCurrentRoom(session);
+    this.detachFromCurrentRoom(session, true);
 
     player.connected = true;
     room.clients.set(player.id, session.client);
     room.lastActivityAt = Date.now();
     session.roomCode = code;
     session.playerId = player.id;
+    session.spectatorMode = null;
 
     session.client.sendJson({
       type: 'session_joined',
@@ -340,7 +468,13 @@ export class RoomManager {
   }
 
   private handleLeaveRoom(session: ClientSession): void {
-    if (!session.roomCode || !session.playerId) return;
+    if (!session.roomCode) return;
+    if (session.spectatorMode) {
+      this.detachFromCurrentRoom(session, true);
+      return;
+    }
+    if (!session.playerId) return;
+
     const room = this.rooms.get(session.roomCode);
     if (room) {
       if (room.state.phase === 'lobby') {
@@ -352,6 +486,12 @@ export class RoomManager {
       room.clients.delete(session.playerId);
       if (room.state.players.length === 0) {
         if (room.botTimer) clearTimeout(room.botTimer);
+        for (const spec of room.spectators.values()) {
+          spec.client.sendJson({
+            type: 'room_closed',
+            message: 'Room ditutup karena semua pemain telah keluar.',
+          });
+        }
         this.rooms.delete(session.roomCode);
       } else {
         this.broadcastRoomState(room);
@@ -359,25 +499,43 @@ export class RoomManager {
     }
     session.roomCode = null;
     session.playerId = null;
+    session.spectatorMode = null;
   }
 
-  private detachFromCurrentRoom(session: ClientSession): void {
-    if (!session.roomCode || !session.playerId) return;
+  private detachFromCurrentRoom(
+    session: ClientSession,
+    broadcastIfSpectatorChanged = false
+  ): void {
+    if (!session.roomCode) return;
     const oldRoom = this.rooms.get(session.roomCode);
     if (oldRoom) {
-      if (oldRoom.clients.get(session.playerId) === session.client) {
+      if (session.playerId && oldRoom.clients.get(session.playerId) === session.client) {
         oldRoom.clients.delete(session.playerId);
+      }
+      const removedSpec = oldRoom.spectators.delete(session.client.id);
+      if (removedSpec && broadcastIfSpectatorChanged) {
+        this.broadcastRoomState(oldRoom);
       }
     }
     session.roomCode = null;
     session.playerId = null;
+    session.spectatorMode = null;
   }
 
   private handleDisconnect(session: ClientSession): void {
-    if (!session.roomCode || !session.playerId) return;
+    if (!session.roomCode) return;
     const room = this.rooms.get(session.roomCode);
     if (!room) return;
-    if (room.clients.get(session.playerId) === session.client) {
+
+    if (session.spectatorMode) {
+      const removed = room.spectators.delete(session.client.id);
+      if (removed) {
+        this.broadcastRoomState(room);
+      }
+      return;
+    }
+
+    if (session.playerId && room.clients.get(session.playerId) === session.client) {
       room.clients.delete(session.playerId);
       const player = room.state.players.find((p) => p.id === session.playerId);
       if (player) {
@@ -388,12 +546,12 @@ export class RoomManager {
     }
   }
 
-  private withRoom(
+  private withPlayerRoom(
     session: ClientSession,
     fn: (room: RoomRecord, playerId: string) => void
   ): void {
-    if (!session.roomCode || !session.playerId) {
-      throw new Error('Kamu belum tergabung dalam room mana pun.');
+    if (!session.roomCode || !session.playerId || session.spectatorMode) {
+      throw new Error('Aksi ini hanya tersedia untuk pemain di dalam room.');
     }
     const room = this.rooms.get(session.roomCode);
     if (!room) {
@@ -414,12 +572,44 @@ export class RoomManager {
   }
 
   private broadcastRoomState(room: RoomRecord): void {
+    const spectatorCount = room.spectators.size;
+
+    // 1. Kirim state terfilter ketat ke masing-masing pemain
     for (const [playerId, client] of room.clients.entries()) {
       const filteredState = getPublicGameStateForPlayer(room.state, playerId);
+      filteredState.spectatorCount = spectatorCount;
       client.sendJson({
         type: 'state_update',
         state: filteredState,
       });
+    }
+
+    // 2. Kirim state sesuai hak akses ke penonton publik vs juri lomba
+    if (room.spectators.size > 0) {
+      let cachedPublicState: ReturnType<typeof getPublicGameStateForPlayer> | null = null;
+      let cachedJudgeState: ReturnType<typeof getJudgeGameState> | null = null;
+
+      for (const spec of room.spectators.values()) {
+        if (spec.mode === 'judge') {
+          if (!cachedJudgeState) {
+            cachedJudgeState = getJudgeGameState(room.state);
+            cachedJudgeState.spectatorCount = spectatorCount;
+          }
+          spec.client.sendJson({
+            type: 'state_update',
+            state: cachedJudgeState,
+          });
+        } else {
+          if (!cachedPublicState) {
+            cachedPublicState = getPublicGameStateForPlayer(room.state, null);
+            cachedPublicState.spectatorCount = spectatorCount;
+          }
+          spec.client.sendJson({
+            type: 'state_update',
+            state: cachedPublicState,
+          });
+        }
+      }
     }
   }
 
