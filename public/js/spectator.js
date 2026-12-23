@@ -618,6 +618,54 @@ function renderSpecStage(state) {
     return;
   }
 
+  if (state.phase === 'order_draw') {
+    const cardLetters = ['A', 'B', 'C', 'D', 'E'];
+    const judgeValueMap = new Map(
+      (state.judgeData?.orderDrawValues ?? []).map((s) => [s.slotIndex, s.value])
+    );
+    const total = state.players.length;
+    const pickedCount = state.orderDrawSlots.filter((s) => s.pickedByPlayerId !== null).length;
+
+    els.stage.innerHTML = `
+      <div class="surface-card stage-card">
+        <div class="stage-header">
+          <div>
+            <h2>Pilih Kartu Urutan Awal (1–${total})</h2>
+            <p class="muted-text">Para peserta sedang memilih 1 kartu tertutup untuk menentukan urutan tie-breaker Bidding Minggu 1.</p>
+          </div>
+          <span class="tag tag-gold">${pickedCount}/${total} Terpilih</span>
+        </div>
+
+        <div class="order-cards-grid">
+          ${state.orderDrawSlots
+            .map((slot) => {
+              const isPicked = slot.pickedByPlayerId !== null;
+              const letter = cardLetters[slot.slotIndex] ?? String(slot.slotIndex + 1);
+              const judgeVal = judgeValueMap.get(slot.slotIndex);
+              const showSecretVal = isJudgeUnmasked && judgeVal !== undefined;
+              return `
+                <div class="order-card ${isPicked ? 'is-picked' : ''}" style="cursor:default;">
+                  <div class="order-card-label">Kartu ${letter}</div>
+                  <div class="order-card-emblem">
+                    ${showSecretVal ? `#${judgeVal}` : isPicked ? '✓' : '?'}
+                  </div>
+                  <div class="order-card-status">
+                    ${
+                      isPicked
+                        ? `<span class="tag tag-gold">${esc(slot.pickedByName)}</span>`
+                        : '<span>Belum Dipilih</span>'
+                    }
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      </div>
+    `;
+    return;
+  }
+
   if (state.phase === 'bidding') {
     const auditMap = new Map(
       (state.judgeData?.playersAudit ?? []).map((a) => [a.id, a])

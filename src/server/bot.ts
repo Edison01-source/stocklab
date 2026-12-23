@@ -15,6 +15,7 @@ import {
   getAssetPrice,
   getSectorPrice,
   getValidAkuisisiTargets,
+  pickOrderCard,
   playActionTurn,
   submitBid,
   submitSellOrder,
@@ -23,6 +24,22 @@ import {
 
 function pickRandom<T>(arr: readonly T[]): T {
   return arr[Math.floor(Math.random() * arr.length)];
+}
+
+export function runBotPickOrderCard(state: GameState, bot: PlayerState): void {
+  if (state.phase !== 'order_draw') return;
+  const alreadyPicked = state.orderDrawSlots.some(
+    (s) => s.pickedByPlayerId === bot.id
+  );
+  if (alreadyPicked) return;
+
+  const available = state.orderDrawSlots.filter(
+    (s) => s.pickedByPlayerId === null
+  );
+  if (available.length === 0) return;
+
+  const chosen = pickRandom(available);
+  pickOrderCard(state, bot.id, chosen.slotIndex);
 }
 
 export function runBotBid(state: GameState, bot: PlayerState): void {

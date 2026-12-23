@@ -46,6 +46,12 @@ export function renderPhaseStage(container, state, metadata, uiDraft, handlers) 
   const peekHtml =
     state.phase === 'action' || state.phase === 'sell' ? renderPeekBanner(state) : '';
 
+  if (state.phase === 'order_draw') {
+    container.innerHTML = renderOrderDrawHtml(state);
+    bindOrderDrawEvents(container, handlers);
+    return;
+  }
+
   if (state.phase === 'bidding') {
     container.innerHTML = renderBiddingHtml(state, metadata, uiDraft);
     bindBiddingEvents(container, state, uiDraft, handlers);
@@ -74,6 +80,91 @@ export function renderPhaseStage(container, state, metadata, uiDraft, handlers) 
     container.innerHTML = renderGameOverHtml(state);
     container.querySelector('#btn-restart-lobby')?.addEventListener('click', handlers.onRestartLobby);
   }
+}
+
+/* ==================== FASE 0: PILIH KARTU URUTAN (1–N) ==================== */
+function renderOrderDrawHtml(state) {
+  const me = state.me;
+  const total = state.players.length;
+  const pickedCount = state.orderDrawSlots.filter((s) => s.pickedByPlayerId !== null).length;
+  const cardLetters = ['A', 'B', 'C', 'D', 'E'];
+
+  return `
+    <div class="surface-card stage-card">
+      <div class="stage-header">
+        <div>
+          <h2>Pilih Kartu Urutan Awal (1–${total})</h2>
+          <p class="muted-text">
+            Pilih 1 kartu tertutup di bawah secara acak. Angka yang lebih kecil menjadi urutan lebih awal dan memenangkan <strong>tie-breaker</strong> jika jumlah koin Bidding Minggu 1 sama!
+          </p>
+        </div>
+        <span class="tag tag-gold">${pickedCount}/${total} Terpilih</span>
+      </div>
+
+      ${
+        me.hasPickedOrderCard
+          ? `
+          <div class="turn-banner is-my-turn">
+            <div>
+              <strong>Kartu urutanmu sudah dipilih!</strong>
+              <div style="font-size:0.84rem; opacity:0.9;">Semua kartu akan dibuka serentak setelah pemain lain selesai memilih...</div>
+            </div>
+          </div>
+        `
+          : `
+          <div class="turn-banner">
+            <strong>Silakan klik salah satu kartu tertutup di bawah!</strong>
+            <span class="tag tag-emerald">Angka Rahasia 1–${total}</span>
+          </div>
+        `
+      }
+
+      <div class="order-cards-grid">
+        ${state.orderDrawSlots
+          .map((slot) => {
+            const isPicked = slot.pickedByPlayerId !== null;
+            const isMine = slot.pickedByPlayerId === me.id;
+            const canPick = !isPicked && !me.hasPickedOrderCard;
+            const letter = cardLetters[slot.slotIndex] ?? String(slot.slotIndex + 1);
+            const initial = (slot.pickedByName ?? '')
+              .replace(/^Bot\s+/i, '')
+              .slice(0, 1)
+              .toUpperCase();
+
+            return `
+              <button
+                type="button"
+                class="order-card btn-pick-order-card ${isPicked ? 'is-picked' : ''} ${isMine ? 'is-mine' : ''}"
+                data-slot-index="${slot.slotIndex}"
+                ${canPick ? '' : 'disabled'}
+              >
+                <div class="order-card-label">Kartu ${letter}</div>
+                <div class="order-card-emblem">${isPicked ? '✓' : '?'}</div>
+                <div class="order-card-status">
+                  ${
+                    isMine
+                      ? '<span class="tag tag-gold">Pilihanmu</span>'
+                      : isPicked
+                      ? `<span class="order-picker-pill"><span class="avatar-circle" style="width:20px; height:20px; font-size:0.68rem; background:${esc(slot.pickedByColor)}">${esc(initial)}</span> ${esc(slot.pickedByName)}</span>`
+                      : '<span>Klik untuk Pilih</span>'
+                  }
+                </div>
+              </button>
+            `;
+          })
+          .join('')}
+      </div>
+    </div>
+  `;
+}
+
+function bindOrderDrawEvents(container, handlers) {
+  container.querySelectorAll('.btn-pick-order-card').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const slotIndex = Number(btn.getAttribute('data-slot-index'));
+      handlers.onPickOrderCard(slotIndex);
+    });
+  });
 }
 
 function renderMarketCardTile(state, card, actionsMeta, options = {}) {
@@ -128,6 +219,19 @@ function renderBiddingHtml(state, metadata, uiDraft) {
         </div>
         <span class="tag tag-gold">Minimal Bid: ${minBid} Koin</span>
       </div>
+
+      ${
+        state.week === 1 && state.initialOrderResults && state.initialOrderResults.length > 0
+          ? `
+          <div class="bid-results-strip" style="background: var(--gold-soft); border-color: #e0c482;">
+            <strong>Kartu Urutan Awal (Tie-breaker Minggu 1):</strong>
+            ${state.initialOrderResults
+              .map((r) => `<span class="tag tag-gold">#${r.rank} ${esc(r.playerName)}</span>`)
+              .join('')}
+          </div>
+        `
+          : ''
+      }
 
       ${
         me.hasSubmittedBid

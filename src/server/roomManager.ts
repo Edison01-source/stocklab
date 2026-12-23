@@ -14,6 +14,7 @@ import {
   getActivePlayerId,
   getJudgeGameState,
   getPublicGameStateForPlayer,
+  pickOrderCard,
   playActionTurn,
   removePlayerFromLobby,
   restartToLobby,
@@ -22,7 +23,12 @@ import {
   submitSellOrder,
   takeDebt,
 } from './engine.ts';
-import { runBotActionTurn, runBotBid, runBotSell } from './bot.ts';
+import {
+  runBotActionTurn,
+  runBotBid,
+  runBotPickOrderCard,
+  runBotSell,
+} from './bot.ts';
 import type { WsClient } from './ws.ts';
 
 interface ClientSession {
@@ -235,6 +241,14 @@ export class RoomManager {
           this.withPlayerRoom(session, (room, playerId) => {
             this.assertHost(room, playerId);
             startGame(room.state);
+            this.broadcastRoomState(room);
+            this.scheduleBots(room);
+          });
+          break;
+        case 'pick_order_card':
+          this.withPlayerRoom(session, (room, playerId) => {
+            const slotIndex = Number(payload.slotIndex);
+            pickOrderCard(room.state, playerId, slotIndex);
             this.broadcastRoomState(room);
             this.scheduleBots(room);
           });
@@ -625,6 +639,12 @@ export class RoomManager {
     }
 
     const hasPendingBot =
+      (state.phase === 'order_draw' &&
+        state.players.some(
+          (p) =>
+            p.isBot &&
+            !state.orderDrawSlots.some((s) => s.pickedByPlayerId === p.id)
+        )) ||
       (state.phase === 'bidding' &&
         state.players.some((p) => p.isBot && p.currentBid === null)) ||
       (state.phase === 'action' &&
@@ -649,7 +669,18 @@ export class RoomManager {
   private executeOneBotStep(room: RoomRecord): void {
     const { state } = room;
     try {
-      if (state.phase === 'bidding') {
+      if (state.phase === 'order_draw') {
+        const bot = state.players.find(
+          (p) =>
+            p.isBot &&
+            !state.orderDrawSlots.some((s) => s.pickedByPlayerId === p.id)
+        );
+        if (bot) {
+          runBotPickOrderCard(state, bot);
+          this.broadcastRoomState(room);
+          this.scheduleBots(room);
+        }
+      } else if (state.phase === 'bidding') {
         const bot = state.players.find((p) => p.isBot && p.currentBid === null);
         if (bot) {
           runBotBid(state, bot);

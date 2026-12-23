@@ -24,6 +24,7 @@ export const ASSET_SHORT = {
 
 export const PHASE_LABELS = {
   lobby: 'Lobby Room',
+  order_draw: 'Fase 0 · Pilih Kartu Urutan',
   bidding: 'Fase 1 · Bidding Rahasia',
   action: 'Fase 2 · Bursa & Kartu Aksi',
   sell: 'Fase 3 · Fase Jual (Pra-Ekonomi)',

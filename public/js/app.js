@@ -292,6 +292,7 @@ function renderAll() {
 
   renderPhaseStage(els.phaseStage, currentState, metadata, uiDraft, {
     onRerender: renderAll,
+    onPickOrderCard: (slotIndex) => sendWs('pick_order_card', { slotIndex }),
     onTakeDebt: () => sendWs('take_debt'),
     onSubmitBid: (amount) => sendWs('submit_bid', { amount }),
     onOpenCardModal: openActionModal,

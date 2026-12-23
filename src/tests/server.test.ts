@@ -93,8 +93,23 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
       c3.send('join_room', { roomCode, playerName: 'Bagas' });
       await c3.nextMessage((m) => m.type === 'session_joined');
 
-      // Start game
+      // Start game -> masuk Fase Pilih Kartu Urutan (1..3) dengan angka tersembunyi
       c1.send('start_game');
+      const stOrder = (await c1.nextMessage(
+        (m) => m.type === 'state_update' && (m.state as { phase: string }).phase === 'order_draw'
+      )).state as {
+        orderDrawSlots: Array<{ slotIndex: number; value: number | null }>;
+      };
+      assert.equal(stOrder.orderDrawSlots.length, 3);
+      for (const slot of stOrder.orderDrawSlots) {
+        assert.equal(slot.value, null, 'Angka kartu urutan wajib null sebelum semua memilih');
+      }
+
+      // Ketiga pemain memilih kartu urutan 0, 1, 2
+      c1.send('pick_order_card', { slotIndex: 0 });
+      c2.send('pick_order_card', { slotIndex: 1 });
+      c3.send('pick_order_card', { slotIndex: 2 });
+
       const st1 = (await c1.nextMessage(
         (m) => m.type === 'state_update' && (m.state as { phase: string }).phase === 'bidding'
       )).state as {
@@ -177,8 +192,15 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
       assert.equal(roomsRes.rooms.length, 1);
       assert.equal(roomsRes.rooms[0].roomCode, roomCode);
 
-      // Mulai game (masuk Fase Bidding dengan 6 kartu terbuka)
+      // Mulai game -> Pilih Kartu Urutan (1..3) -> lanjut ke Fase Bidding
       p1.send('start_game');
+      await p1.nextMessage(
+        (m) => m.type === 'state_update' && (m.state as { phase: string }).phase === 'order_draw'
+      );
+      p1.send('pick_order_card', { slotIndex: 0 });
+      p2.send('pick_order_card', { slotIndex: 1 });
+      p3.send('pick_order_card', { slotIndex: 2 });
+
       await p1.nextMessage(
         (m) => m.type === 'state_update' && (m.state as { phase: string }).phase === 'bidding'
       );

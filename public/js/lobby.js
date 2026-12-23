@@ -204,7 +204,7 @@ export function renderRulesModal(container, metadata, activeTab, onChangeTab, on
         </div>
         <div class="rule-box">
           <h4>2. Urutan Tiap Minggu (6 Minggu)</h4>
-          <p><strong>0) Buka Kartu Bursa</strong> (2 × pemain terbuka di meja) → <strong>1) Bidding</strong> (min 1 koin, bayar ke bank; seri → urutan sebelumnya lebih kecil jalan duluan) → <strong>2) Bursa/Aksi</strong> → <strong>3) Fase Jual</strong> → <strong>4) Fase Ekonomi</strong>.</p>
+          <p><strong>Awal Game:</strong> Pilih Kartu Urutan tertutup (1–N) untuk tie-breaker Minggu 1.<br/><strong>Tiap Minggu:</strong> Buka Kartu Bursa (2 × pemain) → Bidding (min 1 koin; seri → urutan sebelumnya lebih kecil) → Bursa/Aksi → Fase Jual → Fase Ekonomi.</p>
         </div>
         <div class="rule-box">
           <h4>3. Bursa Kartu Terbuka</h4>

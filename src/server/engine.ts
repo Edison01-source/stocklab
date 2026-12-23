@@ -27,9 +27,11 @@ import type {
   JudgeGameState,
   JudgePlayerAudit,
   MarketCard,
+  OrderDrawResultEntry,
   PeekedEconomyItem,
   PlayerState,
   PublicGameState,
+  PublicOrderDrawSlot,
   PublicPlayerView,
   PublicSectorView,
   SectorId,
@@ -156,6 +158,8 @@ export function createInitialGameState(
     discardedMarketCards: [],
     economyDeck: [],
     discardedEconomyCards: [],
+    orderDrawSlots: [],
+    initialOrderResults: [],
     lastBiddingResults: [],
     lastEconomySummary: null,
     logs: [],
@@ -246,6 +250,7 @@ export function startGame(state: GameState, rng: RngFn = Math.random): void {
   state.discardedMarketCards = [];
   state.economyDeck = shuffle(createEconomyDeck(), rng);
   state.discardedEconomyCards = [];
+  state.initialOrderResults = [];
   state.lastBiddingResults = [];
   state.lastEconomySummary = null;
   state.finalStandings = [];
@@ -261,19 +266,23 @@ export function startGame(state: GameState, rng: RngFn = Math.random): void {
     p.peekedEconomy = null;
   }
 
-  // Urutan awal diacak (menjadi tie-breaker untuk Bidding Minggu 1)
-  const shuffledOrder = shuffle(
-    state.players.map((p) => p.id),
-    rng
+  // Siapkan kartu urutan tertutup 1..N (sesuai jumlah pemain) untuk dipilih sebelum Bidding Minggu 1
+  const rankValues = Array.from(
+    { length: state.players.length },
+    (_, i) => i + 1
   );
-  state.turnOrder = shuffledOrder;
-  state.previousTurnOrder = [...shuffledOrder];
+  const shuffledRanks = shuffle(rankValues, rng);
+  state.orderDrawSlots = shuffledRanks.map((value, slotIndex) => ({
+    slotIndex,
+    value,
+    pickedByPlayerId: null,
+  }));
+
+  state.turnOrder = state.players.map((p) => p.id);
+  state.previousTurnOrder = [...state.turnOrder];
   state.activeTurnPointer = 0;
   state.week = 1;
-  state.phase = 'bidding';
-
-  // Bagikan kartu bursa terbuka SEBELUM Bidding dimulai
-  dealWeeklyMarketCards(state);
+  state.phase = 'order_draw';
 
   const [leftRek, rightRek] = getReksadanaLinkedSectors(state);
   pushLog(
@@ -283,9 +292,82 @@ export function startGame(state: GameState, rng: RngFn = Math.random): void {
   );
   pushLog(
     state,
+    `Pilih Kartu Urutan (1–${state.players.length}) dimulai! Setiap pemain memilih 1 kartu tertutup untuk menentukan urutan tie-breaker Bidding Minggu 1.`,
+    'neutral'
+  );
+}
+
+export function pickOrderCard(
+  state: GameState,
+  playerId: string,
+  slotIndex: number
+): boolean {
+  if (state.phase !== 'order_draw') {
+    throw new Error('Saat ini bukan fase pemilihan kartu urutan.');
+  }
+  const player = getPlayerOrThrow(state, playerId);
+
+  const alreadyPicked = state.orderDrawSlots.some(
+    (s) => s.pickedByPlayerId === playerId
+  );
+  if (alreadyPicked) {
+    throw new Error('Kamu sudah memilih kartu urutan.');
+  }
+
+  const slot = state.orderDrawSlots.find((s) => s.slotIndex === slotIndex);
+  if (!slot) {
+    throw new Error('Kartu urutan tidak valid.');
+  }
+  if (slot.pickedByPlayerId !== null) {
+    throw new Error('Kartu ini sudah dipilih pemain lain. Pilih kartu tertutup lainnya!');
+  }
+
+  slot.pickedByPlayerId = player.id;
+
+  const allPicked = state.orderDrawSlots.every(
+    (s) => s.pickedByPlayerId !== null
+  );
+  if (!allPicked) {
+    return false;
+  }
+
+  // Semua pemain sudah memilih — buka seluruh kartu urutan & urutkan 1..N!
+  const sortedSlots = [...state.orderDrawSlots].sort(
+    (a, b) => a.value - b.value
+  );
+  state.turnOrder = sortedSlots.map((s) => s.pickedByPlayerId!);
+  state.previousTurnOrder = [...state.turnOrder];
+
+  const results: OrderDrawResultEntry[] = sortedSlots.map((s) => {
+    const p = getPlayerOrThrow(state, s.pickedByPlayerId!);
+    return {
+      slotIndex: s.slotIndex,
+      rank: s.value,
+      playerId: p.id,
+      playerName: p.name,
+    };
+  });
+  state.initialOrderResults = results;
+
+  const orderSummary = results
+    .map((r) => `#${r.rank} ${r.playerName}`)
+    .join(' · ');
+  pushLog(
+    state,
+    `Kartu Urutan Awal dibuka: ${orderSummary} (berlaku sebagai tie-breaker Bidding Minggu 1).`,
+    'special'
+  );
+
+  // Lanjut ke Bidding Minggu 1 & bagikan kartu bursa terbuka sebelum Bidding
+  state.phase = 'bidding';
+  dealWeeklyMarketCards(state);
+  pushLog(
+    state,
     `Minggu 1 — ${state.marketCards.length} kartu bursa dibuka di meja! Fase Bidding dimulai (minimal 1 koin).`,
     'neutral'
   );
+
+  return true;
 }
 
 export function restartToLobby(state: GameState): void {
@@ -296,6 +378,8 @@ export function restartToLobby(state: GameState): void {
   state.discardedMarketCards = [];
   state.economyDeck = [];
   state.discardedEconomyCards = [];
+  state.orderDrawSlots = [];
+  state.initialOrderResults = [];
   state.lastBiddingResults = [];
   state.lastEconomySummary = null;
   state.finalStandings = [];
@@ -1464,6 +1548,12 @@ export function getPublicGameStateForPlayer(
     };
   }
 
+  const pickedSet = new Set(
+    state.orderDrawSlots
+      .map((s) => s.pickedByPlayerId)
+      .filter((id): id is string => id !== null)
+  );
+
   const players: PublicPlayerView[] = state.players.map((p) => {
     const revealCoins = p.id === viewerId || state.phase === 'game_over';
     return {
@@ -1476,10 +1566,25 @@ export function getPublicGameStateForPlayer(
       shares: { ...p.shares },
       debts: p.debts,
       coins: revealCoins ? p.coins : null,
+      hasPickedOrderCard: pickedSet.has(p.id),
       hasSubmittedBid: p.currentBid !== null,
       hasConfirmedSell: p.hasConfirmedSell,
       isSkippedThisActionPhase: p.isSkippedThisActionPhase,
       turnRank: state.turnOrder.indexOf(p.id) + 1,
+    };
+  });
+
+  const orderDrawSlots: PublicOrderDrawSlot[] = state.orderDrawSlots.map((s) => {
+    const picker = s.pickedByPlayerId
+      ? state.players.find((p) => p.id === s.pickedByPlayerId) ?? null
+      : null;
+    return {
+      slotIndex: s.slotIndex,
+      // Rahasia selama fase order_draw agar tidak bisa diintip lewat DevTools
+      value: state.phase === 'order_draw' ? null : s.value,
+      pickedByPlayerId: s.pickedByPlayerId,
+      pickedByName: picker?.name ?? null,
+      pickedByColor: picker?.avatarColor ?? null,
     };
   });
 
@@ -1502,6 +1607,8 @@ export function getPublicGameStateForPlayer(
     marketCards: state.marketCards.map((c) => ({ ...c })),
     marketDeckCount: state.marketDeck.length,
     economyDeckCount: state.economyDeck.length,
+    orderDrawSlots,
+    initialOrderResults: state.initialOrderResults.map((r) => ({ ...r })),
     lastBiddingResults: state.lastBiddingResults.map((r) => ({ ...r })),
     lastEconomySummary: state.lastEconomySummary
       ? {
@@ -1521,6 +1628,7 @@ export function getPublicGameStateForPlayer(
           myBid: viewer.currentBid,
           canBidZeroEmergency:
             viewer.coins < 1 && viewer.debts >= MAX_DEBTS_PER_PLAYER,
+          hasPickedOrderCard: pickedSet.has(viewer.id),
           hasSubmittedBid: viewer.currentBid !== null,
           hasConfirmedSell: viewer.hasConfirmedSell,
           isSkippedThisActionPhase: viewer.isSkippedThisActionPhase,
@@ -1602,6 +1710,7 @@ export function getJudgeGameState(state: GameState): JudgeGameState {
     judgeData: {
       playersAudit,
       upcomingEconomyCards,
+      orderDrawValues: state.orderDrawSlots.map((s) => ({ ...s })),
       fullLogs: [...state.logs],
     },
   };

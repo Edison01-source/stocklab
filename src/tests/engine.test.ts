@@ -15,6 +15,7 @@ import {
   getPublicGameStateForPlayer,
   getReksadanaPrice,
   getSectorPrice,
+  pickOrderCard,
   playActionTurn,
   startGame,
   submitBid,
@@ -40,6 +41,10 @@ function makeStarted3PlayerGame(seed = 7): {
   const b = addPlayerToLobby(state, 'Budi');
   const c = addPlayerToLobby(state, 'Citra');
   startGame(state, makeDeterministicRng(seed));
+  // Selesaikan fase pilih kartu urutan (1..3) agar siap di Fase Bidding
+  pickOrderCard(state, host.id, 0);
+  pickOrderCard(state, b.id, 1);
+  pickOrderCard(state, c.id, 2);
   return { state, p1: host.id, p2: b.id, p3: c.id };
 }
 
@@ -114,6 +119,47 @@ describe('Stocklab Deck & Setup Rules', () => {
 });
 
 describe('Bidding & Secret State Rules', () => {
+  it('runs blind 1..N Order Card draw before Week 1 Bidding, hides card values until all pick, and sets initial tiebreaker order', () => {
+    const { state, host } = createInitialGameState('ORD1', 'Andi');
+    const b = addPlayerToLobby(state, 'Budi');
+    const c = addPlayerToLobby(state, 'Citra');
+    startGame(state, makeDeterministicRng(13));
+
+    assert.equal(state.phase, 'order_draw');
+    assert.equal(state.orderDrawSlots.length, 3);
+    assert.deepEqual(
+      state.orderDrawSlots.map((s) => s.value).sort((x, y) => x - y),
+      [1, 2, 3]
+    );
+
+    // Selama fase order_draw, angka kartu wajib null pada payload client (anti-intip)
+    const pubBefore = getPublicGameStateForPlayer(state, host.id);
+    for (const slot of pubBefore.orderDrawSlots) {
+      assert.equal(slot.value, null);
+    }
+
+    // Andi pilih slot 0; Budi tidak boleh pilih slot 0 lagi; Andi tidak boleh pilih 2x
+    assert.equal(pickOrderCard(state, host.id, 0), false);
+    assert.throws(() => pickOrderCard(state, b.id, 0), /sudah dipilih pemain lain/);
+    assert.throws(() => pickOrderCard(state, host.id, 1), /sudah memilih kartu urutan/);
+
+    assert.equal(pickOrderCard(state, b.id, 1), false);
+    assert.equal(pickOrderCard(state, c.id, 2), true);
+
+    // Begitu semua memilih: masuk Bidding, 6 kartu bursa terbuka, urutan sesuai nilai 1 < 2 < 3
+    assert.equal(state.phase, 'bidding');
+    assert.equal(state.marketCards.length, 6);
+    assert.equal(state.initialOrderResults.length, 3);
+    assert.deepEqual(
+      state.initialOrderResults.map((r) => r.rank),
+      [1, 2, 3]
+    );
+    assert.deepEqual(
+      state.turnOrder,
+      state.initialOrderResults.map((r) => r.playerId)
+    );
+  });
+
   it('deals open market cards before Bidding, enforces min bid 1, pays bids to bank, and tie-breaks by smaller previous order', () => {
     const { state } = makeStarted3PlayerGame();
     const [firstPrev, secondPrev, thirdPrev] = state.turnOrder;

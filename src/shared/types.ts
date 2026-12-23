@@ -32,11 +32,33 @@ export type EconomyCardType =
 
 export type GamePhase =
   | 'lobby'
+  | 'order_draw'
   | 'bidding'
   | 'action'
   | 'sell'
   | 'economy'
   | 'game_over';
+
+export interface OrderDrawSlot {
+  slotIndex: number;
+  value: number;
+  pickedByPlayerId: string | null;
+}
+
+export interface PublicOrderDrawSlot {
+  slotIndex: number;
+  value: number | null;
+  pickedByPlayerId: string | null;
+  pickedByName: string | null;
+  pickedByColor: string | null;
+}
+
+export interface OrderDrawResultEntry {
+  slotIndex: number;
+  rank: number;
+  playerId: string;
+  playerName: string;
+}
 
 export interface SectorConfig {
   id: SectorId;
@@ -168,6 +190,8 @@ export interface GameState {
   discardedMarketCards: MarketCard[];
   economyDeck: EconomyCard[];
   discardedEconomyCards: EconomyCard[];
+  orderDrawSlots: OrderDrawSlot[];
+  initialOrderResults: OrderDrawResultEntry[];
   lastBiddingResults: BiddingResultEntry[];
   lastEconomySummary: EconomySummary | null;
   logs: GameLogEntry[];
@@ -209,6 +233,7 @@ export interface PublicPlayerView {
   shares: Record<AssetId, number>;
   debts: number;
   coins: number | null;
+  hasPickedOrderCard: boolean;
   hasSubmittedBid: boolean;
   hasConfirmedSell: boolean;
   isSkippedThisActionPhase: boolean;
@@ -243,6 +268,8 @@ export interface PublicGameState {
   marketCards: MarketCard[];
   marketDeckCount: number;
   economyDeckCount: number;
+  orderDrawSlots: PublicOrderDrawSlot[];
+  initialOrderResults: OrderDrawResultEntry[];
   lastBiddingResults: BiddingResultEntry[];
   lastEconomySummary: EconomySummary | null;
   players: PublicPlayerView[];
@@ -255,6 +282,7 @@ export interface PublicGameState {
     maxDebts: number;
     myBid: number | null;
     canBidZeroEmergency: boolean;
+    hasPickedOrderCard: boolean;
     hasSubmittedBid: boolean;
     hasConfirmedSell: boolean;
     isSkippedThisActionPhase: boolean;
@@ -289,6 +317,7 @@ export interface JudgeGameState extends PublicGameState {
   judgeData: {
     playersAudit: JudgePlayerAudit[];
     upcomingEconomyCards: PeekedEconomyItem[];
+    orderDrawValues: OrderDrawSlot[];
     fullLogs: GameLogEntry[];
   };
 }

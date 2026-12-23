@@ -166,7 +166,11 @@ export function renderPlayersPanel(container, state) {
           const isActive = state.phase === 'action' && state.activePlayerId === p.id;
 
           let statusBadge = '';
-          if (state.phase === 'bidding') {
+          if (state.phase === 'order_draw') {
+            statusBadge = p.hasPickedOrderCard
+              ? '<span class="tag tag-emerald">Sudah Pilih ✓</span>'
+              : '<span class="tag tag-gold">Memilih Kartu...</span>';
+          } else if (state.phase === 'bidding') {
             statusBadge = p.hasSubmittedBid
               ? '<span class="tag tag-emerald">Sudah Bid</span>'
               : '<span class="tag tag-gold">Memilih Bid...</span>';
