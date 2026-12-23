@@ -352,6 +352,7 @@ function renderAll() {
     { projectorShield: specState.projectorShield, isRoomHost: false },
     {
       onAdvanceEconomy: () => sendWs('judge_advance_economy'),
+      onLeaveRoom: () => sendWs('stop_watching'),
     }
   );
 

@@ -80,6 +80,7 @@ export function renderPhaseStage(container, state, metadata, uiDraft, handlers) 
   if (state.phase === 'game_over') {
     container.innerHTML = renderGameOverHtml(state);
     container.querySelector('#btn-restart-lobby')?.addEventListener('click', handlers.onRestartLobby);
+    container.querySelector('#btn-gameover-leave')?.addEventListener('click', handlers.onLeaveRoom);
   }
 }
 
@@ -1276,7 +1277,13 @@ function bindEconomyStageEvents(container, handlers) {
 /* ==================== GAME OVER ==================== */
 function renderGameOverHtml(state) {
   const winner = state.finalStandings[0];
+  const top3 = state.finalStandings.slice(0, 3);
   const isHost = Boolean(state.me?.isHost);
+  const podiumMeta = {
+    1: { title: 'Juara 1', metal: 'Emas' },
+    2: { title: 'Juara 2', metal: 'Perak' },
+    3: { title: 'Juara 3', metal: 'Perunggu' },
+  };
 
   return `
     <div class="surface-card stage-card">
@@ -1289,6 +1296,35 @@ function renderGameOverHtml(state) {
           </p>
         </div>
       </div>
+
+      ${
+        top3.length > 0
+          ? `
+          <div class="podium-grid">
+            ${top3
+              .map((row) => {
+                const meta = podiumMeta[row.rank] ?? { title: `#${row.rank}`, metal: '' };
+                return `
+                  <div class="podium-card podium-rank-${row.rank}">
+                    <div class="podium-card-head">
+                      <span class="podium-medal podium-medal-${row.rank}">#${row.rank}</span>
+                      <span class="tag tag-podium-${row.rank}">${esc(meta.title)} · ${esc(meta.metal)}</span>
+                    </div>
+                    <div style="font-weight:700; font-size:1.02rem;">
+                      ${esc(row.playerName)}
+                      ${row.isBot ? '<span class="tag tag-blue">Bot</span>' : ''}
+                    </div>
+                    <div style="font-family:var(--font-mono); font-size:1.12rem; font-weight:700;">
+                      ${row.finalScore} Koin
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        `
+          : ''
+      }
 
       <div style="overflow-x:auto;">
         <table class="standings-table">
@@ -1304,13 +1340,25 @@ function renderGameOverHtml(state) {
           </thead>
           <tbody>
             ${state.finalStandings
-              .map(
-                (row) => `
-                <tr class="${row.rank === 1 ? 'winner-row' : ''}">
-                  <td style="font-family:var(--font-mono); font-weight:700;">#${row.rank}</td>
+              .map((row) => {
+                const isTop3 = row.rank >= 1 && row.rank <= 3;
+                const rowClass = isTop3 ? `podium-row-${row.rank}` : '';
+                const meta = podiumMeta[row.rank];
+                return `
+                <tr class="${rowClass}">
+                  <td style="font-family:var(--font-mono); font-weight:700;">
+                    ${
+                      isTop3
+                        ? `<span class="podium-medal podium-medal-${row.rank}">#${row.rank}</span>`
+                        : `#${row.rank}`
+                    }
+                  </td>
                   <td>
-                    <strong>${esc(row.playerName)}</strong>
-                    ${row.isBot ? '<span class="tag tag-blue">Bot</span>' : ''}
+                    <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                      <strong>${esc(row.playerName)}</strong>
+                      ${meta ? `<span class="tag tag-podium-${row.rank}">${esc(meta.title)}</span>` : ''}
+                      ${row.isBot ? '<span class="tag tag-blue">Bot</span>' : ''}
+                    </div>
                     <div style="font-size:0.75rem; color:var(--ink-muted); margin-top:2px;">
                       ${
                         row.sharesBreakdown.length > 0
@@ -1330,22 +1378,32 @@ function renderGameOverHtml(state) {
                     ${row.finalScore} Koin
                   </td>
                 </tr>
-              `
-              )
+              `;
+              })
               .join('')}
           </tbody>
         </table>
       </div>
 
-      ${
-        isHost
-          ? `
-          <button id="btn-restart-lobby" class="btn btn-primary" type="button">
-            Kembali ke Lobby (Main Lagi di Room Ini)
-          </button>
-        `
-          : `<p class="muted-text">Menunggu Host memulai sesi baru...</p>`
-      }
+      <div class="gameover-actions">
+        ${
+          isHost
+            ? `
+            <button id="btn-restart-lobby" class="btn btn-primary" type="button">
+              Kembali ke Lobby (Main Lagi di Room Ini)
+            </button>
+          `
+            : ''
+        }
+        <button id="btn-gameover-leave" class="btn btn-secondary" type="button">
+          Keluar dari Room
+        </button>
+        ${
+          !isHost
+            ? `<span class="muted-text" style="font-size:0.84rem;">Atau tunggu Host membuka sesi baru di room ini.</span>`
+            : ''
+        }
+      </div>
     </div>
   `;
 }

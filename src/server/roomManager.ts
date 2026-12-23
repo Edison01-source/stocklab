@@ -671,16 +671,23 @@ export class RoomManager {
     if (room) {
       if (session.isHostOnly && room.hostOnlyAccount) {
         room.hostOnlyAccount.client = null;
-        if (room.state.players.length === 0) {
+        if (
+          room.state.players.length === 0 ||
+          (room.state.phase === 'game_over' && room.clients.size === 0)
+        ) {
           this.closeRoomRecord(session.roomCode, room);
-        } else if (room.state.phase === 'lobby') {
-          // Alihkan hak Host ke pemain manusia pertama agar lobby tetap bisa dimulai
+        } else if (room.state.phase === 'lobby' || room.state.phase === 'game_over') {
+          // Alihkan hak Host ke pemain manusia yang masih terhubung agar sesi baru tetap bisa dimulai
           const nextHost =
-            room.state.players.find((p) => !p.isBot) ?? room.state.players[0];
-          room.state.hostId = nextHost.id;
-          room.state.hostName = nextHost.name;
-          room.state.hostIsPlaying = true;
-          room.hostOnlyAccount = null;
+            room.state.players.find((p) => !p.isBot && p.connected) ??
+            room.state.players.find((p) => !p.isBot) ??
+            room.state.players[0];
+          if (nextHost) {
+            room.state.hostId = nextHost.id;
+            room.state.hostName = nextHost.name;
+            room.state.hostIsPlaying = true;
+            room.hostOnlyAccount = null;
+          }
           this.broadcastRoomState(room);
         } else {
           this.broadcastRoomState(room);
@@ -691,10 +698,30 @@ export class RoomManager {
         } else {
           const p = room.state.players.find((x) => x.id === session.playerId);
           if (p) p.connected = false;
+          if (
+            room.state.phase === 'game_over' &&
+            room.state.hostIsPlaying &&
+            room.state.hostId === session.playerId
+          ) {
+            const nextHuman = room.state.players.find(
+              (x) => !x.isBot && x.connected && x.id !== session.playerId
+            );
+            if (nextHuman) {
+              room.state.hostId = nextHuman.id;
+              room.state.hostName = nextHuman.name;
+            }
+          }
         }
         room.clients.delete(session.playerId);
         const hasNonPlayingHost = Boolean(room.hostOnlyAccount?.client);
-        if (room.state.players.length === 0 && !hasNonPlayingHost) {
+        const shouldCloseAfterGameOver =
+          room.state.phase === 'game_over' &&
+          room.clients.size === 0 &&
+          !hasNonPlayingHost;
+        if (
+          (room.state.players.length === 0 && !hasNonPlayingHost) ||
+          shouldCloseAfterGameOver
+        ) {
           this.closeRoomRecord(session.roomCode, room);
         } else {
           this.broadcastRoomState(room);

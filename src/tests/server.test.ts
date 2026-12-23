@@ -494,5 +494,86 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
       await app.close();
     }
   });
+
+  it('transfers Host and cleans up room cleanly when players leave after game_over', async () => {
+    const app = createStocklabServer(0, 'JURI77', { timerScale: 0.01 });
+    await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const port = (app.server.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const wsUrl = `ws://127.0.0.1:${port}/ws`;
+
+    const p1 = new TestWsClient(wsUrl);
+    const p2 = new TestWsClient(wsUrl);
+    const p3 = new TestWsClient(wsUrl);
+
+    try {
+      await Promise.all([p1.waitOpen(), p2.waitOpen(), p3.waitOpen()]);
+
+      p1.send('create_room', { playerName: 'Host1' });
+      const s1 = await p1.nextMessage((m) => m.type === 'session_joined');
+      const roomCode = String(s1.roomCode);
+
+      p2.send('join_room', { roomCode, playerName: 'Pemain2' });
+      const s2 = await p2.nextMessage((m) => m.type === 'session_joined');
+      const p2Id = String(s2.playerId);
+
+      p3.send('join_room', { roomCode, playerName: 'Pemain3' });
+      await p3.nextMessage((m) => m.type === 'session_joined');
+
+      // Gunakan preset custom sangat cepat agar 6 minggu selesai otomatis lewat timer
+      p1.send('update_timer_config', {
+        preset: 'custom',
+        orderDrawSec: 3,
+        biddingSec: 3,
+        actionSec: 3,
+        sellSec: 3,
+        economySec: 5,
+        economyReadLockSec: 0,
+      });
+      await p1.nextMessage(
+        (m) =>
+          m.type === 'state_update' &&
+          (m.state as { timerConfig: { preset: string } }).timerConfig.preset === 'custom'
+      );
+
+      p1.send('start_game');
+
+      const gameOverState = (await p2.nextMessage(
+        (m) =>
+          m.type === 'state_update' &&
+          (m.state as { phase: string }).phase === 'game_over'
+      )).state as { finalStandings: Array<{ rank: number }> };
+      assert.equal(gameOverState.finalStandings.length, 3);
+      assert.deepEqual(
+        gameOverState.finalStandings.map((r) => r.rank),
+        [1, 2, 3]
+      );
+
+      // Host keluar setelah game selesai -> hak Host berpindah ke Pemain2
+      p1.send('leave_room');
+      const afterHostLeave = (await p2.nextMessage(
+        (m) =>
+          m.type === 'state_update' &&
+          (m.state as { hostId: string }).hostId === p2Id
+      )).state as { hostId: string };
+      assert.equal(afterHostLeave.hostId, p2Id);
+
+      // Semua pemain tersisa keluar -> room selesai otomatis dibersihkan dari /api/rooms
+      p2.send('leave_room');
+      p3.send('leave_room');
+      await new Promise((r) => setTimeout(r, 80));
+
+      const roomsAfter = (await (await fetch(`${baseUrl}/api/rooms`)).json()) as {
+        rooms: unknown[];
+      };
+      assert.equal(roomsAfter.rooms.length, 0);
+    } finally {
+      p1.close();
+      p2.close();
+      p3.close();
+      await app.close();
+    }
+  });
 });
+
 

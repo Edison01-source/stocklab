@@ -280,6 +280,13 @@ function togglePauseTimer() {
   sendWs(currentState.timer.paused ? 'resume_timer' : 'pause_timer');
 }
 
+function leaveCurrentRoom() {
+  sendWs('leave_room');
+  clearSession();
+  currentState = null;
+  renderAll();
+}
+
 function renderAll() {
   if (!currentState) {
     syncTimerSnapshot(null);
@@ -296,12 +303,7 @@ function renderAll() {
 
     renderLobbyView(els.viewLobby, currentState, networkInfo, {
       onOpenRules: openRulesModal,
-      onLeaveRoom: () => {
-        sendWs('leave_room');
-        clearSession();
-        currentState = null;
-        renderAll();
-      },
+      onLeaveRoom: leaveCurrentRoom,
       onAddBot: () => sendWs('add_bot'),
       onRemovePlayer: (targetPlayerId) =>
         sendWs('remove_player', { targetPlayerId }),
@@ -329,6 +331,7 @@ function renderAll() {
         onTogglePauseTimer: togglePauseTimer,
         onAdvanceEconomy: () => sendWs('confirm_economy', { forceByHost: true }),
         onRestartLobby: () => sendWs('restart_lobby'),
+        onLeaveRoom: leaveCurrentRoom,
         onOpenRules: openRulesModal,
       }
     );
@@ -343,6 +346,7 @@ function renderAll() {
       {
         onAdvanceEconomy: () => sendWs('confirm_economy', { forceByHost: true }),
         onRestartLobby: () => sendWs('restart_lobby'),
+        onLeaveRoom: leaveCurrentRoom,
       }
     );
 
@@ -391,6 +395,7 @@ function renderAll() {
     onConfirmEconomy: (forceByHost) =>
       sendWs('confirm_economy', { forceByHost }),
     onRestartLobby: () => sendWs('restart_lobby'),
+    onLeaveRoom: leaveCurrentRoom,
   });
 
   renderPlayersPanel(els.playersPanel, currentState);

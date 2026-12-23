@@ -156,7 +156,10 @@ export function renderBroadcastTopBar(container, state, options, handlers) {
           }
           ${
             isRoomHost && state.phase === 'game_over'
-              ? `<button id="btn-topbar-restart" class="btn btn-primary btn-sm" type="button">Kembali ke Lobby</button>`
+              ? `
+              <button id="btn-topbar-restart" class="btn btn-primary btn-sm" type="button">Kembali ke Lobby</button>
+              <button id="btn-topbar-leave" class="btn btn-secondary btn-sm" type="button">Keluar Room</button>
+            `
               : ''
           }
         `
@@ -176,6 +179,7 @@ export function renderBroadcastTopBar(container, state, options, handlers) {
   container.querySelector('#btn-export-json')?.addEventListener('click', () => exportAuditJson(state));
   container.querySelector('#btn-judge-advance')?.addEventListener('click', handlers.onAdvanceEconomy);
   container.querySelector('#btn-topbar-restart')?.addEventListener('click', handlers.onRestartLobby);
+  container.querySelector('#btn-topbar-leave')?.addEventListener('click', handlers.onLeaveRoom);
   container.querySelector('#btn-spec-rules-live')?.addEventListener('click', handlers.onOpenRules);
   container.querySelector('#btn-spec-switch')?.addEventListener('click', handlers.onSwitchRoom);
   container
@@ -222,7 +226,7 @@ export function renderJudgeAuditPanel(container, state, projectorShield) {
             ${playersAudit
               .map(
                 (p, idx) => `
-                <tr class="${idx === 0 && state.phase !== 'lobby' ? 'winner-row' : ''}">
+                <tr class="${state.phase !== 'lobby' && idx < 3 ? `podium-row-${idx + 1}` : ''}">
                   <td style="font-family:var(--font-mono); font-weight:700;">#${idx + 1}</td>
                   <td>
                     <strong>${esc(p.name)}</strong>
@@ -620,6 +624,13 @@ export function renderBroadcastStage(container, state, metadata, options, handle
 
   if (state.phase === 'game_over') {
     const winner = state.finalStandings[0];
+    const top3 = state.finalStandings.slice(0, 3);
+    const podiumMeta = {
+      1: { title: 'Juara 1', metal: 'Emas' },
+      2: { title: 'Juara 2', metal: 'Perak' },
+      3: { title: 'Juara 3', metal: 'Perunggu' },
+    };
+
     container.innerHTML = `
       <div class="surface-card stage-card">
         <div class="stage-header">
@@ -633,13 +644,37 @@ export function renderBroadcastStage(container, state, metadata, options, handle
                 ? `<button id="btn-final-export-csv" class="btn btn-secondary btn-sm" type="button">Download CSV</button>`
                 : ''
             }
-            ${
-              isRoomHost && handlers.onRestartLobby
-                ? `<button id="btn-host-restart-lobby" class="btn btn-primary btn-sm" type="button">Kembali ke Lobby (Main Lagi)</button>`
-                : ''
-            }
           </div>
         </div>
+
+        ${
+          top3.length > 0
+            ? `
+            <div class="podium-grid">
+              ${top3
+                .map((row) => {
+                  const meta = podiumMeta[row.rank] ?? { title: `#${row.rank}`, metal: '' };
+                  return `
+                    <div class="podium-card podium-rank-${row.rank}">
+                      <div class="podium-card-head">
+                        <span class="podium-medal podium-medal-${row.rank}">#${row.rank}</span>
+                        <span class="tag tag-podium-${row.rank}">${esc(meta.title)} · ${esc(meta.metal)}</span>
+                      </div>
+                      <div style="font-weight:700; font-size:1.02rem;">
+                        ${esc(row.playerName)}
+                        ${row.isBot ? '<span class="tag tag-blue">Bot</span>' : ''}
+                      </div>
+                      <div style="font-family:var(--font-mono); font-size:1.12rem; font-weight:700;">
+                        ${row.finalScore} Koin
+                      </div>
+                    </div>
+                  `;
+                })
+                .join('')}
+            </div>
+          `
+            : ''
+        }
 
         <div style="overflow-x:auto;">
           <table class="standings-table">
@@ -655,12 +690,24 @@ export function renderBroadcastStage(container, state, metadata, options, handle
             </thead>
             <tbody>
               ${state.finalStandings
-                .map(
-                  (row) => `
-                  <tr class="${row.rank === 1 ? 'winner-row' : ''}">
-                    <td style="font-family:var(--font-mono); font-weight:700;">#${row.rank}</td>
+                .map((row) => {
+                  const isTop3 = row.rank >= 1 && row.rank <= 3;
+                  const rowClass = isTop3 ? `podium-row-${row.rank}` : '';
+                  const meta = podiumMeta[row.rank];
+                  return `
+                  <tr class="${rowClass}">
+                    <td style="font-family:var(--font-mono); font-weight:700;">
+                      ${
+                        isTop3
+                          ? `<span class="podium-medal podium-medal-${row.rank}">#${row.rank}</span>`
+                          : `#${row.rank}`
+                      }
+                    </td>
                     <td>
-                      <strong>${esc(row.playerName)}</strong>
+                      <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                        <strong>${esc(row.playerName)}</strong>
+                        ${meta ? `<span class="tag tag-podium-${row.rank}">${esc(meta.title)}</span>` : ''}
+                      </div>
                       <div style="font-size:0.75rem; color:var(--ink-muted); margin-top:2px;">
                         ${
                           row.sharesBreakdown.length > 0
@@ -680,11 +727,24 @@ export function renderBroadcastStage(container, state, metadata, options, handle
                       ${row.finalScore} Koin
                     </td>
                   </tr>
-                `
-                )
+                `;
+                })
                 .join('')}
             </tbody>
           </table>
+        </div>
+
+        <div class="gameover-actions">
+          ${
+            isRoomHost && handlers.onRestartLobby
+              ? `<button id="btn-host-restart-lobby" class="btn btn-primary" type="button">Kembali ke Lobby (Main Lagi)</button>`
+              : ''
+          }
+          ${
+            handlers.onLeaveRoom
+              ? `<button id="btn-gameover-leave" class="btn btn-secondary" type="button">${isRoomHost ? 'Keluar dari Room' : 'Keluar / Ganti Room'}</button>`
+              : ''
+          }
         </div>
       </div>
     `;
@@ -695,6 +755,9 @@ export function renderBroadcastStage(container, state, metadata, options, handle
     container
       .querySelector('#btn-host-restart-lobby')
       ?.addEventListener('click', handlers.onRestartLobby);
+    container
+      .querySelector('#btn-gameover-leave')
+      ?.addEventListener('click', handlers.onLeaveRoom);
   }
 }
 
