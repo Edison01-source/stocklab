@@ -824,6 +824,7 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
         const res = await fetch(`${baseUrl}${assetPath}`);
         assert.equal(res.status, 200, `Expected HTTP 200 for ${assetPath}`);
         assert.equal(res.headers.get('content-type'), 'image/webp');
+        assert.equal(res.headers.get('cache-control'), 'public, max-age=86400');
         const buf = Buffer.from(await res.arrayBuffer());
         assert.ok(buf.length > 5000, `Expected non-trivial WebP payload for ${assetPath}`);
         assert.equal(buf.subarray(0, 4).toString('ascii'), 'RIFF');
@@ -1357,7 +1358,9 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
       assert.equal(adminRoot.headers.get('location'), '/pengawas');
       assert.equal((await fetch(`${adminUrl}/index.html`)).status, 403);
       assert.equal((await fetch(`${adminUrl}/js/app.js`)).status, 403);
+      assert.equal((await fetch(`${publicUrl}/pengawas/meja`)).status, 403);
       assert.equal((await fetch(`${adminUrl}/pengawas`)).status, 200);
+      assert.equal((await fetch(`${adminUrl}/pengawas/meja`)).status, 200);
       assert.equal((await fetch(`${adminUrl}/broadcast`)).status, 200);
       assert.equal((await fetch(`${adminUrl}/turnamen`)).status, 200);
       assert.equal((await fetch(`${adminUrl}/juri`)).status, 200);
@@ -1376,8 +1379,8 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
       assert.equal(csvRes.status, 200);
       const csvText = await csvRes.text();
       assert.ok(
-        csvText.includes(`:${adminPort}/pengawas`),
-        `Link CSV pengawas wajib mengarah ke port Server (:${adminPort})`
+        csvText.includes(`:${adminPort}/pengawas/meja`),
+        `Link audit CSV pengawas wajib mengarah ke port Server (:${adminPort}/pengawas/meja)`
       );
 
       // 5. Isolasi WebSocket dua arah:

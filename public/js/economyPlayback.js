@@ -18,9 +18,9 @@ import {
 } from './tabletopFx.js';
 import { ASSET_NAMES } from './utils.js';
 
-const STEP_INTERVAL_MS = 1850;
-const SWAP_STEP_INTERVAL_MS = 2750;
-const SWAP_REVEAL_PAUSE_MS = 860;
+const STEP_INTERVAL_MS = 1300;
+const SWAP_STEP_INTERVAL_MS = 1950;
+const SWAP_REVEAL_PAUSE_MS = 520;
 
 const playback = {
   key: '',
@@ -297,13 +297,13 @@ export function syncEconomyPlayback(getState, onStepRender) {
     for (let i = 0; i < 4; i++) playback.revealedSlots.add(i);
   }
 
-  // Tunda 120ms agar DOM sempat render kartu pertama dan efek suara sinkron
+  // Tunda singkat 50ms agar DOM sempat render kartu pertama dan efek suara sinkron
   window.setTimeout(() => {
     const latest = getState();
     if (getEconomyKey(latest) === key) {
       triggerStepAudioAndVisualFx(latest, firstStep, typeof firstStep.slotIndex === 'number');
     }
-  }, 120);
+  }, 50);
 
   if (firstStep.swapInfo) {
     scheduleSwapSlideIfNeeded(firstStep, key, getState, onStepRender);

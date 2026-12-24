@@ -160,9 +160,16 @@ async function serveStaticFile(
   try {
     const data = await fs.readFile(resolved);
     const ext = path.extname(resolved).toLowerCase();
+    const isMediaAsset =
+      ext === '.webp' || ext === '.svg' || ext === '.png' || ext === '.jpg' || ext === '.jpeg';
     res.writeHead(200, {
       'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
-      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=60',
+      'Cache-Control':
+        ext === '.html'
+          ? 'no-cache'
+          : isMediaAsset
+          ? 'public, max-age=86400'
+          : 'public, max-age=60',
     });
     res.end(data);
   } catch {
@@ -780,7 +787,12 @@ export function createStocklabServer(
       relPath = 'broadcast.html';
     } else if (pathname === '/turnamen' || pathname === '/tournament') {
       relPath = 'tournament.html';
-    } else if (pathname === '/juri' || pathname === '/judge' || pathname === '/spectator') {
+    } else if (
+      pathname === '/pengawas/meja' ||
+      pathname === '/juri' ||
+      pathname === '/judge' ||
+      pathname === '/spectator'
+    ) {
       relPath = 'spectator.html';
     } else {
       relPath = normalizedFile;
@@ -874,13 +886,12 @@ if (isMain) {
       console.log('      Pemain (Wi-Fi/LAN)  : (tidak terdeteksi IPv4 non-loopback)');
     }
     console.log(`      Penonton Publik     : ${publicBase}/spectator`);
-    console.log('      (Rute Pengawas, Juri, Turnamen & Broadcast DIBLOKIR 403)');
+    console.log('      (Rute Pengawas, Turnamen & Broadcast DIBLOKIR 403)');
     console.log('------------------------------------------------------------------');
-    console.log(`  [2] PORT SERVER — PENGAWAS, JURI & BROADCAST (ADMIN_PORT ${adminPort})`);
+    console.log(`  [2] PORT SERVER — 20 PENGAWAS, TURNAMEN & BROADCAST (ADMIN_PORT ${adminPort})`);
     console.log(`      20 PENGAWAS RESMI   : ${adminBase}/pengawas?key=${judgeKey}`);
     console.log(`      BROADCAST ZOOM/YT   : ${adminBase}/broadcast`);
     console.log(`      MODE TURNAMEN       : ${adminBase}/turnamen?key=${judgeKey}`);
-    console.log(`      PANEL JURI (MASTER) : ${adminBase}/juri?key=${judgeKey}`);
     console.log(`      Master Key Panitia  : ${judgeKey}  (rahasia · khusus port ${adminPort})`);
     console.log('------------------------------------------------------------------');
     console.log('  Tips Firewall LAN:');

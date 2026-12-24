@@ -1151,7 +1151,7 @@ function renderTableCardHtml(t, round, table, shareOrigin) {
   const watchUrl = table.roomCode ? `/spectator?room=${table.roomCode}` : '';
   const judgeUrl =
     table.roomCode && state.isJudgeVerified
-      ? `/juri?key=${encodeURIComponent(state.judgeKey)}&room=${table.roomCode}`
+      ? `/pengawas/meja?key=${encodeURIComponent(state.judgeKey)}&room=${table.roomCode}`
       : '';
 
   let rosterHtml = '';
@@ -1231,7 +1231,7 @@ function renderTableCardHtml(t, round, table, shareOrigin) {
           <a href="${esc(watchUrl)}" target="_blank" rel="noopener" class="btn btn-ghost btn-sm" style="min-height:28px; padding:2px 8px; font-size:0.74rem;">Tonton</a>
           ${
             judgeUrl
-              ? `<a href="${esc(judgeUrl)}" target="_blank" rel="noopener" class="btn btn-gold btn-sm" style="min-height:28px; padding:2px 8px; font-size:0.74rem;">Juri</a>`
+              ? `<a href="${esc(judgeUrl)}" target="_blank" rel="noopener" class="btn btn-gold btn-sm" style="min-height:28px; padding:2px 8px; font-size:0.74rem;">Audit</a>`
               : ''
           }
           <button type="button" class="btn btn-ghost btn-sm btn-copy-table-link" data-url="${esc(joinUrl)}" style="min-height:28px; padding:2px 8px; font-size:0.74rem;">Salin</button>

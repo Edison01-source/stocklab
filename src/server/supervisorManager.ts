@@ -444,8 +444,8 @@ export class SupervisorManager {
     const rows = sortedSeats.map((seat) => {
       const consoleUrl = `${cleanOrigin}/pengawas?seat=${encodeURIComponent(seat.seatId)}&code=${encodeURIComponent(seat.accessCode)}`;
       const auditUrl = seat.assignedRoomCode
-        ? `${cleanOrigin}/juri?key=${encodeURIComponent(seat.accessCode)}&room=${encodeURIComponent(seat.assignedRoomCode)}`
-        : `${cleanOrigin}/juri?key=${encodeURIComponent(seat.accessCode)}`;
+        ? `${cleanOrigin}/pengawas/meja?key=${encodeURIComponent(seat.accessCode)}&room=${encodeURIComponent(seat.assignedRoomCode)}`
+        : `${cleanOrigin}/pengawas/meja?key=${encodeURIComponent(seat.accessCode)}`;
       const safeLabel = `"${seat.label.replace(/"/g, '""')}"`;
       const safeTable = `"${(seat.assignedTableLabel ?? `Meja ${seat.assignedTableIndex}`).replace(/"/g, '""')}"`;
       return [

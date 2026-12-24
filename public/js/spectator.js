@@ -21,7 +21,10 @@ import {
 import { renderRulesModal } from './lobby.js';
 import { initAudioUnlock, toggleSoundMuted } from './sfx.js';
 import { renderSixSeatTabletopFrame } from './tabletop.js';
-import { runPostRenderTabletopAnimations } from './tabletopFx.js';
+import {
+  preloadTabletopAssets,
+  runPostRenderTabletopAnimations,
+} from './tabletopFx.js';
 import {
   refreshTimerDom,
   startTimerTicker,
@@ -461,6 +464,7 @@ function renderAll() {
 
 async function bootstrap() {
   initAudioUnlock();
+  preloadTabletopAssets();
   startTimerTicker();
   try {
     const [metaRes, netRes] = await Promise.all([
@@ -474,11 +478,11 @@ async function bootstrap() {
       specState.publicOrigin =
         net.publicLanUrls?.[0] ?? net.publicLocalUrl ?? '';
       if (specState.serverRole === 'admin') {
-        document.title = 'Stocklab — Panel Juri & Audit Server';
-        if (els.brandTitle) els.brandTitle.textContent = 'STOCKLAB · PANEL JURI & AUDIT';
+        document.title = 'Stocklab — Audit Meja Pengawas Resmi';
+        if (els.brandTitle) els.brandTitle.textContent = 'STOCKLAB · AUDIT MEJA PENGAWAS';
         if (els.brandSubtitle) {
           els.brandSubtitle.textContent =
-            'Panel Audit Juri & 20 Pengawas Resmi (Port Server Terpisah)';
+            'Layar Audit Meja Tugas · 20 Pengawas Resmi (Port Server Terpisah)';
         }
         document
           .querySelectorAll('[data-admin-only="true"]')
@@ -496,7 +500,7 @@ async function bootstrap() {
         }
         if (els.securityFootnote) {
           els.securityFootnote.textContent =
-            'Port Server terpisah: seluruh login Juri, 20 Pengawas, Turnamen, dan Broadcast hanya aktif di port ini.';
+            'Port Server terpisah: seluruh login 20 Pengawas, Turnamen, dan Broadcast hanya aktif di port ini.';
         }
       }
     }

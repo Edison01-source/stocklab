@@ -173,7 +173,7 @@ function renderFullTableCard(t, round, table, opts) {
   const watchUrl = table.roomCode ? `/spectator?room=${table.roomCode}` : '';
   const judgeUrl =
     table.roomCode && isJudgeVerified
-      ? `/juri?key=${encodeURIComponent(judgeKey)}&room=${table.roomCode}`
+      ? `/pengawas/meja?key=${encodeURIComponent(judgeKey)}&room=${table.roomCode}`
       : '';
 
   const activeTurnBanner =
@@ -309,7 +309,7 @@ function renderFullTableCard(t, round, table, opts) {
           <a href="${esc(watchUrl)}" target="_blank" rel="noopener" class="btn btn-ghost btn-sm td-mini-btn">Tonton</a>
           ${
             judgeUrl && !projectorMode
-              ? `<a href="${esc(judgeUrl)}" target="_blank" rel="noopener" class="btn btn-gold btn-sm td-mini-btn">Juri</a>`
+              ? `<a href="${esc(judgeUrl)}" target="_blank" rel="noopener" class="btn btn-gold btn-sm td-mini-btn">Audit</a>`
               : ''
           }
           ${

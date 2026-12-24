@@ -292,28 +292,44 @@ function bindMySeatConfirmDockEvents(container, state, uiDraft, handlers) {
     const me = state.me;
     const minBid = me.canBidZeroEmergency ? 0 : 1;
     const maxBid = me.coins;
+    const minusBtn = container.querySelector('#btn-bid-minus');
+    const plusBtn = container.querySelector('#btn-bid-plus');
+    const inputEl = container.querySelector('#input-bid-amount');
+    const submitBtn = container.querySelector('#btn-submit-bid');
+    const balanceStrong = container.querySelector('.tt-dock-balance strong');
+    const presetBtns = Array.from(container.querySelectorAll('.btn-bid-preset'));
+
     const updateVal = (next) => {
       const clamped = Math.max(minBid, Math.min(maxBid, Math.floor(Number(next) || minBid)));
       if (uiDraft) uiDraft.bidAmount = clamped;
-      handlers.onRerender?.();
+      if (inputEl) inputEl.value = String(clamped);
+      if (minusBtn) minusBtn.disabled = clamped <= minBid;
+      if (plusBtn) plusBtn.disabled = clamped >= maxBid;
+      if (submitBtn) submitBtn.textContent = `Kunci Tawaran (${clamped} Koin)`;
+      if (balanceStrong) balanceStrong.textContent = String(me.coins - clamped);
+      for (const btn of presetBtns) {
+        const val = Number(btn.getAttribute('data-val'));
+        btn.classList.toggle('btn-primary', val === clamped);
+        btn.classList.toggle('btn-secondary', val !== clamped);
+      }
     };
 
     container.querySelector('#btn-bid-take-debt')?.addEventListener('click', () => {
       handlers.onTakeDebt?.();
     });
-    container.querySelector('#btn-bid-minus')?.addEventListener('click', () => {
+    minusBtn?.addEventListener('click', () => {
       updateVal((uiDraft?.bidAmount ?? minBid) - 1);
     });
-    container.querySelector('#btn-bid-plus')?.addEventListener('click', () => {
+    plusBtn?.addEventListener('click', () => {
       updateVal((uiDraft?.bidAmount ?? minBid) + 1);
     });
-    container.querySelector('#input-bid-amount')?.addEventListener('change', (e) => {
+    inputEl?.addEventListener('change', (e) => {
       updateVal(e.target.value);
     });
-    container.querySelectorAll('.btn-bid-preset').forEach((btn) => {
+    presetBtns.forEach((btn) => {
       btn.addEventListener('click', () => updateVal(btn.getAttribute('data-val')));
     });
-    container.querySelector('#btn-submit-bid')?.addEventListener('click', () => {
+    submitBtn?.addEventListener('click', () => {
       const val = Math.max(minBid, Math.min(maxBid, Math.floor(uiDraft?.bidAmount ?? minBid)));
       handlers.onSubmitBid?.(val);
     });

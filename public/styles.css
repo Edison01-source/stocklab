@@ -714,9 +714,7 @@ select:focus {
   justify-content: space-between;
   gap: 8px;
   padding: 8px 14px;
-  background: rgba(253, 252, 249, 0.92);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: rgba(253, 252, 249, 0.97);
   border: 1px solid rgba(20, 37, 31, 0.11);
   border-radius: var(--radius-md);
   box-shadow: 0 2px 10px rgba(20, 37, 31, 0.06), 0 1px 2px rgba(20, 37, 31, 0.04);
@@ -2379,20 +2377,9 @@ select:focus {
   gap: 5px;
 }
 
-/* Card Illustration Frames */
+/* Card Illustration Frames (tanpa animasi re-fade global agar re-render instan 0ms) */
 .market-card {
-  animation: card-deal-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-@keyframes card-deal-in {
-  from {
-    opacity: 0;
-    transform: translateY(10px) scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
+  contain: layout style;
 }
 
 .market-card-art {
@@ -6435,7 +6422,7 @@ select:focus {
   white-space: nowrap;
 }
 
-/* Order Reveal 3D Flip Overlay (order_draw -> bidding) */
+/* Order Reveal 3D Flip Overlay (order_draw -> bidding) — non-blocking & tanpa blur berat */
 .tt-order-reveal-overlay {
   position: fixed;
   inset: 0;
@@ -6443,25 +6430,25 @@ select:focus {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(8, 28, 21, 0.62);
-  backdrop-filter: blur(4px);
+  background: rgba(8, 28, 21, 0.46);
+  pointer-events: none;
   padding: 20px;
-  animation: fade-in-fast 0.25s ease both;
+  animation: fade-in-fast 0.16s ease both;
 }
 
 .tt-order-reveal-overlay.is-leaving {
   opacity: 0;
-  transition: opacity 0.32s ease;
+  transition: opacity 0.2s ease;
 }
 
 .tt-order-reveal-card {
   width: 100%;
   max-width: 680px;
   border-radius: 20px;
-  padding: 20px 24px;
+  padding: 18px 22px;
   background: linear-gradient(180deg, #fffdf8 0%, #f5efe0 100%);
   border: 2px solid #d9a73b;
-  box-shadow: 0 24px 56px rgba(4, 18, 13, 0.45);
+  box-shadow: 0 20px 44px rgba(4, 18, 13, 0.38);
   text-align: center;
 }
 
@@ -6470,22 +6457,22 @@ select:focus {
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  margin-bottom: 16px;
+  margin-bottom: 14px;
 }
 
 .tt-order-reveal-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
   gap: 12px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 
 .tt-order-reveal-grid .order-flip-card {
-  height: 124px;
+  height: 116px;
 }
 
 .tt-order-reveal-sub {
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   color: var(--ink-secondary);
   font-weight: 600;
 }
@@ -6502,14 +6489,17 @@ select:focus {
   pointer-events: none;
   z-index: 120;
   overflow: hidden;
+  contain: strict;
 }
 
 .tt-flying-coin {
   position: fixed;
   width: 30px;
   height: 30px;
+  border-radius: 50%;
   will-change: transform, opacity;
-  filter: drop-shadow(0 5px 8px rgba(15, 10, 2, 0.42));
+  contain: layout style;
+  box-shadow: 0 4px 9px rgba(15, 10, 2, 0.34);
 }
 
 .tt-flying-coin img {
@@ -6522,6 +6512,7 @@ select:focus {
   position: fixed;
   perspective: 900px;
   will-change: transform, opacity;
+  contain: layout style;
 }
 
 .tt-flying-card-inner {
@@ -6538,7 +6529,7 @@ select:focus {
   overflow: hidden;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
-  box-shadow: 0 10px 22px rgba(8, 22, 17, 0.42);
+  box-shadow: 0 8px 18px rgba(8, 22, 17, 0.36);
 }
 
 .tt-flying-face.is-back img {
@@ -6577,21 +6568,21 @@ select:focus {
 /* Market card deal states */
 .is-card-dealing-hidden {
   opacity: 0 !important;
-  transform: scale(0.92);
+  transform: scale(0.94);
 }
 
 .is-card-just-landed {
-  animation: tt-card-land-pop 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: tt-card-land-pop 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes tt-card-land-pop {
   0% {
-    opacity: 0.4;
-    transform: scale(0.9) translateY(-6px);
+    opacity: 0.55;
+    transform: scale(0.93) translateY(-4px);
   }
   65% {
     opacity: 1;
-    transform: scale(1.04) translateY(0);
+    transform: scale(1.03) translateY(0);
   }
   100% {
     opacity: 1;
@@ -6605,13 +6596,15 @@ select:focus {
   left: 50%;
   top: 46%;
   transform: translate(-50%, -50%);
-  animation: tt-showcase-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+  contain: layout style;
+  animation: tt-showcase-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .tt-action-showcase.is-dismissing {
   opacity: 0;
-  transform: translate(-50%, -58%) scale(0.84);
-  transition: opacity 0.28s ease, transform 0.28s ease;
+  transform: translate(-50%, -56%) scale(0.86);
+  transition: opacity 0.18s ease, transform 0.18s ease;
 }
 
 .tt-action-showcase-card {

@@ -224,8 +224,8 @@ function buildSeatLinks(seat) {
     : '';
   const auditUrl = seat.accessCode
     ? seat.assignedRoomCode
-      ? `${origin}/juri?key=${encodeURIComponent(seat.accessCode)}&room=${encodeURIComponent(seat.assignedRoomCode)}`
-      : `${origin}/juri?key=${encodeURIComponent(seat.accessCode)}`
+      ? `${origin}/pengawas/meja?key=${encodeURIComponent(seat.accessCode)}&room=${encodeURIComponent(seat.assignedRoomCode)}`
+      : `${origin}/pengawas/meja?key=${encodeURIComponent(seat.accessCode)}`
     : '';
   return { consoleUrl, auditUrl };
 }
@@ -260,7 +260,6 @@ function renderDashboard() {
       <a href="/turnamen${isHead ? `?key=${encodeURIComponent(state.authKey)}` : ''}" class="btn btn-secondary btn-sm">
         Mode Turnamen
       </a>
-      <a href="/juri${state.authKey ? `?key=${encodeURIComponent(state.authKey)}` : ''}" class="btn btn-ghost btn-sm">Panel Juri</a>
       <button id="btn-sup-logout" class="btn btn-ghost btn-sm" type="button">Keluar</button>
     </div>
   `;

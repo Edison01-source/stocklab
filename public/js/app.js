@@ -35,7 +35,10 @@ import {
   toggleSoundMuted,
 } from './sfx.js';
 import { renderSixSeatTabletopFrame } from './tabletop.js';
-import { runPostRenderTabletopAnimations } from './tabletopFx.js';
+import {
+  preloadTabletopAssets,
+  runPostRenderTabletopAnimations,
+} from './tabletopFx.js';
 import {
   refreshTimerDom,
   startTimerTicker,
@@ -54,7 +57,6 @@ let currentState = null;
 
 // Draft state per-fase agar input lokal tidak ter-reset saat pemain lain bergerak
 const uiDraft = {
-  createHostOnly: false,
   projectorShield: false,
   compactBoardOverride: null, // null = otomatis ringkas saat Bidding/Aksi agar semua kartu muat 1 layar
   bidAmount: 1,
@@ -73,8 +75,6 @@ const els = {
   wsStatusEntry: document.getElementById('ws-status-entry'),
   inputPlayerName: document.getElementById('input-player-name'),
   inputRoomCode: document.getElementById('input-room-code'),
-  btnRolePlayer: document.getElementById('btn-role-player'),
-  btnRoleHostOnly: document.getElementById('btn-role-host-only'),
   btnCreateRoom: document.getElementById('btn-create-room'),
   btnJoinRoom: document.getElementById('btn-join-room'),
   btnRulesEntry: document.getElementById('btn-rules-entry'),
@@ -124,17 +124,6 @@ function updateConnectionBadge(status, label) {
   els.wsStatusEntry.className = `connection-badge ${status}`;
   const span = els.wsStatusEntry.querySelector('.status-label');
   if (span) span.textContent = label;
-}
-
-function updateCreateRoleButtons() {
-  const hostOnly = uiDraft.createHostOnly;
-  els.btnRolePlayer?.classList.toggle('selected', !hostOnly);
-  els.btnRoleHostOnly?.classList.toggle('selected', hostOnly);
-  if (els.btnCreateRoom) {
-    els.btnCreateRoom.textContent = hostOnly
-      ? 'Buat Room sebagai Juri / Host'
-      : 'Buat Room & Ikut Bermain';
-  }
 }
 
 function connectWebSocket() {
@@ -530,6 +519,7 @@ function renderAll() {
 
 async function bootstrap() {
   initAudioUnlock();
+  preloadTabletopAssets();
   startTimerTicker();
 
   // Baca ?room=XXXX dari URL agar teman yang klik link langsung terisi kode room-nya
@@ -551,17 +541,6 @@ async function bootstrap() {
     // Fallback tetap jalan meski fetch awal gagal
   }
 
-  // Pilih peran pembuat room: Ikut Bermain vs Juri/Host Saja
-  els.btnRolePlayer?.addEventListener('click', () => {
-    uiDraft.createHostOnly = false;
-    updateCreateRoleButtons();
-  });
-  els.btnRoleHostOnly?.addEventListener('click', () => {
-    uiDraft.createHostOnly = true;
-    updateCreateRoleButtons();
-  });
-  updateCreateRoleButtons();
-
   // Bind tombol Entry Screen
   els.btnCreateRoom?.addEventListener('click', () => {
     const playerName = els.inputPlayerName.value.trim();
@@ -574,10 +553,7 @@ async function bootstrap() {
       showToast('Server belum terhubung.', 'error');
       return;
     }
-    sendWs('create_room', {
-      playerName,
-      hostOnly: uiDraft.createHostOnly,
-    });
+    sendWs('create_room', { playerName });
   });
 
   els.btnJoinRoom?.addEventListener('click', () => {
