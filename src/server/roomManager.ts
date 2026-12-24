@@ -48,8 +48,37 @@ import {
 import { SupervisorManager } from './supervisorManager.ts';
 import type { WsClient } from './ws.ts';
 
+export type ClientChannel = 'public' | 'admin';
+
+const PLAYER_ONLY_WS_TYPES = new Set<string>([
+  'create_room',
+  'join_room',
+  'reconnect',
+  'add_bot',
+  'remove_player',
+  'update_timer_config',
+  'start_game',
+  'pick_order_card',
+  'take_debt',
+  'submit_bid',
+  'play_action',
+  'submit_sell',
+  'confirm_economy',
+  'restart_lobby',
+  'leave_room',
+]);
+
+const ADMIN_ONLY_WS_TYPES = new Set<string>([
+  'watch_supervisors',
+  'unwatch_supervisors',
+  'register_broadcast',
+  'watch_tournament',
+  'unwatch_tournament',
+]);
+
 interface ClientSession {
   client: WsClient;
+  channel: ClientChannel;
   roomCode: string | null;
   playerId: string | null;
   isHostOnly: boolean;
@@ -482,9 +511,10 @@ export class RoomManager {
     return list;
   }
 
-  public attachClient(client: WsClient): void {
+  public attachClient(client: WsClient, channel: ClientChannel = 'public'): void {
     const session: ClientSession = {
       client,
+      channel,
       roomCode: null,
       playerId: null,
       isHostOnly: false,
@@ -540,6 +570,19 @@ export class RoomManager {
     const payload = msg.payload ?? {};
 
     try {
+      if (typeof type === 'string') {
+        if (session.channel === 'admin' && PLAYER_ONLY_WS_TYPES.has(type)) {
+          throw new Error(
+            'Port ini khusus Server (Pengawas, Juri, Turnamen & Broadcast). Pemain harus masuk lewat port Pemain & Penonton.'
+          );
+        }
+        if (session.channel === 'public' && ADMIN_ONLY_WS_TYPES.has(type)) {
+          throw new Error(
+            'Akses Pengawas, Turnamen, dan Broadcast tidak tersedia di port Pemain & Penonton. Gunakan port Server khusus panitia.'
+          );
+        }
+      }
+
       switch (type) {
         case 'create_room':
           this.handleCreateRoom(
@@ -756,6 +799,11 @@ export class RoomManager {
     let supervisorLabel: string | null = null;
     const trimmedKey = rawJudgeKey.trim();
     if (trimmedKey.length > 0) {
+      if (session.channel === 'public') {
+        throw new Error(
+          'Akses Juri / Pengawas dinonaktifkan di port Pemain & Penonton. Gunakan port Server khusus panitia.'
+        );
+      }
       const identity = this.verifyJudgeIdentity(trimmedKey);
       if (!identity.valid) {
         throw new Error(

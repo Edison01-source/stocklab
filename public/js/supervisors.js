@@ -29,11 +29,18 @@ const els = {
 };
 
 function getPreferredOrigin() {
-  const lanUrls = state.networkInfo?.lanUrls ?? [];
-  if (lanUrls.length > 0 && window.location.hostname === 'localhost') {
+  const lanUrls = state.networkInfo?.adminLanUrls ?? state.networkInfo?.lanUrls ?? [];
+  if (lanUrls.length > 0 && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
     return lanUrls[0];
   }
   return window.location.origin;
+}
+
+function getPublicPlayerOrigin() {
+  const pubLan = state.networkInfo?.publicLanUrls ?? [];
+  if (pubLan.length > 0) return pubLan[0];
+  if (state.networkInfo?.publicLocalUrl) return state.networkInfo.publicLocalUrl;
+  return '';
 }
 
 function updateWsBadge(status, text) {
@@ -97,7 +104,16 @@ async function fetchPublicInfo() {
       fetch('/api/telemetry'),
       fetch('/api/tournaments'),
     ]);
-    if (netRes.ok) state.networkInfo = await netRes.json();
+    if (netRes.ok) {
+      state.networkInfo = await netRes.json();
+      const playerPortLink = document.getElementById('link-sup-player-port');
+      const pubOrigin = getPublicPlayerOrigin();
+      if (playerPortLink && pubOrigin) {
+        playerPortLink.href = pubOrigin;
+        playerPortLink.textContent = `Port Pemain (:${state.networkInfo.publicPort ?? 3000}) ↗`;
+        playerPortLink.classList.remove('hidden');
+      }
+    }
     if (tourRes.ok) {
       const td = await tourRes.json();
       state.tournaments = td.tournaments ?? [];
@@ -113,11 +129,12 @@ async function fetchPublicInfo() {
 
 function renderLoginTelemetry(tel) {
   if (!els.loginTelemetry || !tel) return;
-  const primaryLan = state.networkInfo?.lanUrls?.[0] ?? window.location.origin;
+  const adminLan = state.networkInfo?.adminLanUrls?.[0] ?? state.networkInfo?.lanUrls?.[0] ?? window.location.origin;
+  const playerLan = getPublicPlayerOrigin();
   els.loginTelemetry.innerHTML = `
     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
-      <strong style="font-size:0.86rem;">Status Jaringan Lokal Saat Ini</strong>
-      <span class="tag tag-emerald">Server Aktif</span>
+      <strong style="font-size:0.86rem;">Status Jaringan 2-Port Saat Ini</strong>
+      <span class="tag tag-emerald">Terpisah Aman</span>
     </div>
     <div style="display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; font-size:0.79rem;">
       <div>Pengawas Online: <strong>${tel.supervisorsOnline}/${tel.supervisorsTotal}</strong></div>
@@ -125,8 +142,9 @@ function renderLoginTelemetry(tel) {
       <div>Pemain Terhubung: <strong>${tel.connectedPlayers}</strong></div>
       <div>Feed Broadcast: <strong>${tel.broadcastFeeds}</strong></div>
     </div>
-    <div style="margin-top:8px; font-size:0.75rem; color:var(--ink-muted); font-family:var(--font-mono);">
-      LAN Server: ${esc(primaryLan)}
+    <div style="margin-top:8px; font-size:0.74rem; color:var(--ink-muted); font-family:var(--font-mono); line-height:1.5;">
+      <div>Port Server (Pengawas/BC): <strong>${esc(adminLan)}</strong></div>
+      ${playerLan ? `<div>Port Pemain &amp; Penonton : <strong>${esc(playerLan)}</strong></div>` : ''}
     </div>
   `;
 }
@@ -218,6 +236,7 @@ function renderDashboard() {
   const tel = ov.telemetry;
   const isHead = ov.role === 'head_judge';
   const origin = getPreferredOrigin();
+  const playerOrigin = getPublicPlayerOrigin();
   const activeTournamentCode = state.tournaments[0]?.code ?? '';
   const broadcastUrl = activeTournamentCode
     ? `${origin}/broadcast?tournament=${encodeURIComponent(activeTournamentCode)}`
@@ -229,7 +248,7 @@ function renderDashboard() {
       <div>
         <div class="phase-label">${isHead ? 'Pusat Komando 20 Sisi Pengawas Resmi' : `Konsol Tugas Pengawas Resmi · ${esc(ov.viewerSeatId ?? '')}`}</div>
         <div class="topbar-sub">
-          LAN: <strong>${esc(origin)}</strong> · Online: ${ov.onlineCount}/${ov.totalSeats} Pengawas · WS: ${tel.totalWsClients} · RAM: ${tel.memoryRssMb} MB
+          Port Server: <strong>${esc(origin)}</strong>${playerOrigin ? ` · Port Pemain: <strong>${esc(playerOrigin)}</strong>` : ''} · Online: ${ov.onlineCount}/${ov.totalSeats} · WS: ${tel.totalWsClients} · RAM: ${tel.memoryRssMb} MB
         </div>
       </div>
     </div>
@@ -241,7 +260,7 @@ function renderDashboard() {
       <a href="/turnamen${isHead ? `?key=${encodeURIComponent(state.authKey)}` : ''}" class="btn btn-secondary btn-sm">
         Mode Turnamen
       </a>
-      <a href="/spectator" class="btn btn-ghost btn-sm">Penonton / Juri</a>
+      <a href="/juri${state.authKey ? `?key=${encodeURIComponent(state.authKey)}` : ''}" class="btn btn-ghost btn-sm">Panel Juri</a>
       <button id="btn-sup-logout" class="btn btn-ghost btn-sm" type="button">Keluar</button>
     </div>
   `;

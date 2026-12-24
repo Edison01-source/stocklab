@@ -504,6 +504,9 @@ function renderTournamentsList() {
 }
 
 function getShareBaseOrigin() {
+  const pubLan = networkInfo?.publicLanUrls?.[0];
+  if (pubLan) return pubLan;
+  if (networkInfo?.publicLocalUrl) return networkInfo.publicLocalUrl;
   const lan = networkInfo?.lanUrls?.[0];
   return lan || window.location.origin;
 }
@@ -1306,7 +1309,16 @@ async function bootstrap() {
       fetch('/api/network-info'),
     ]);
     if (metaRes.ok) metadata = await metaRes.json();
-    if (netRes.ok) networkInfo = await netRes.json();
+    if (netRes.ok) {
+      networkInfo = await netRes.json();
+      const playerPortLink = document.getElementById('link-tourney-player-port');
+      const pubOrigin = getShareBaseOrigin();
+      if (playerPortLink && networkInfo?.publicPort) {
+        playerPortLink.href = pubOrigin;
+        playerPortLink.textContent = `Port Pemain (:${networkInfo.publicPort}) ↗`;
+        playerPortLink.classList.remove('hidden');
+      }
+    }
   } catch {
     // fallback
   }

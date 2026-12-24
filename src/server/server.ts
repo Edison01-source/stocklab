@@ -34,6 +34,41 @@ const MIME_TYPES: Record<string, string> = {
   '.ico': 'image/x-icon',
 };
 
+const PUBLIC_PORT_BLOCKED_PREFIXES = [
+  '/pengawas',
+  '/supervisors',
+  '/broadcast',
+  '/live',
+  '/juri',
+  '/judge',
+  '/turnamen',
+  '/tournament',
+  '/api/supervisors',
+  '/api/judge',
+  '/api/tournaments',
+  '/api/telemetry',
+];
+
+const PUBLIC_PORT_BLOCKED_FILES = new Set<string>([
+  'supervisors.html',
+  'broadcast.html',
+  'tournament.html',
+  'js/supervisors.js',
+  'js/broadcast.js',
+  'js/tournament.js',
+  'js/tournamentDashboard.js',
+]);
+
+const ADMIN_PORT_BLOCKED_FILES = new Set<string>([
+  'index.html',
+  'js/app.js',
+]);
+
+export interface StocklabServerOptions extends RoomManagerOptions {
+  /** Port khusus Server (20 Pengawas, Juri, Turnamen & Broadcast). Default: env ADMIN_PORT, atau 0 saat port=0, atau port+1000 (4000). */
+  adminPort?: number;
+}
+
 function sendJson(
   res: http.ServerResponse,
   statusCode: number,
@@ -41,6 +76,42 @@ function sendJson(
 ): void {
   res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(body));
+}
+
+function sendForbiddenPage(
+  res: http.ServerResponse,
+  title: string,
+  message: string,
+  primaryHref: string,
+  primaryLabel: string
+): void {
+  res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end(`<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${title} — Stocklab</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body style="display:flex; align-items:center; justify-content:center; min-height:100vh; padding:24px;">
+  <main class="surface-card" style="max-width:520px; width:100%; padding:28px; text-align:center;">
+    <p class="eyebrow" style="margin-bottom:8px;">403 · AKSES PORT TERPISAH</p>
+    <h1 style="font-size:1.35rem; margin-bottom:10px;">${title}</h1>
+    <p class="muted-text" style="margin-bottom:20px; line-height:1.55;">${message}</p>
+    <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+      <a href="${primaryHref}" class="btn btn-primary">${primaryLabel}</a>
+    </div>
+  </main>
+</body>
+</html>`);
+}
+
+function matchesBlockedPrefix(pathname: string, prefixes: string[]): boolean {
+  const lower = pathname.toLowerCase();
+  return prefixes.some(
+    (prefix) => lower === prefix || lower.startsWith(`${prefix}/`)
+  );
 }
 
 async function readJsonBody(
@@ -75,13 +146,63 @@ export function getLanIpAddresses(): string[] {
   return ips;
 }
 
+async function serveStaticFile(
+  res: http.ServerResponse,
+  relPath: string
+): Promise<void> {
+  const resolved = path.resolve(PUBLIC_DIR, relPath);
+  if (!resolved.startsWith(PUBLIC_DIR)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Forbidden');
+    return;
+  }
+
+  try {
+    const data = await fs.readFile(resolved);
+    const ext = path.extname(resolved).toLowerCase();
+    res.writeHead(200, {
+      'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
+      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=60',
+    });
+    res.end(data);
+  } catch {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Not Found');
+  }
+}
+
 export function createStocklabServer(
   port = Number(process.env.PORT ?? 3000),
   judgeKey = process.env.JUDGE_KEY,
-  options?: RoomManagerOptions
+  options?: StocklabServerOptions
 ) {
+  const configuredPublicPort = port;
+  const configuredAdminPort =
+    options?.adminPort !== undefined
+      ? options.adminPort
+      : process.env.ADMIN_PORT !== undefined
+      ? Number(process.env.ADMIN_PORT)
+      : configuredPublicPort === 0
+      ? 0
+      : configuredPublicPort + 1000;
+
+  if (
+    configuredPublicPort !== 0 &&
+    configuredAdminPort !== 0 &&
+    configuredPublicPort === configuredAdminPort
+  ) {
+    throw new Error(
+      `PORT (${configuredPublicPort}) dan ADMIN_PORT (${configuredAdminPort}) wajib menggunakan port yang berbeda agar akses Pemain & Penonton terpisah dari Server Pengawas & Broadcast.`
+    );
+  }
+
   const roomManager = new RoomManager(judgeKey, options);
   const tournamentManager = new TournamentManager(roomManager);
+
+  const getActivePort = (srv: http.Server, fallback: number): number => {
+    const addr = srv.address();
+    return addr && typeof addr === 'object' ? addr.port : fallback;
+  };
 
   const extractAuthKey = (
     req: http.IncomingMessage,
@@ -116,14 +237,22 @@ export function createStocklabServer(
     return rawKey.length > 0 && roomManager.verifyMasterJudgeKey(rawKey);
   };
 
-  const server = http.createServer(async (req, res) => {
+  // ============================================================================
+  // 1. PORT PUBLIK — KHUSUS PEMAIN & PENONTON PUBLIK (DEFAULT PORT 3000)
+  //    Memblokir total seluruh rute & API Pengawas, Juri, Turnamen & Broadcast.
+  // ============================================================================
+  const publicServer = http.createServer(async (req, res) => {
     const parsedUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
     const pathname = parsedUrl.pathname;
-    const method = (req.method ?? 'GET').toUpperCase();
 
-    // Health endpoint (siap untuk Cloud Run / Render / Railway / monitor LAN)
     if (pathname === '/health') {
-      sendJson(res, 200, { ok: true, game: 'stocklab' });
+      const activePublicPort = getActivePort(publicServer, configuredPublicPort);
+      sendJson(res, 200, {
+        ok: true,
+        game: 'stocklab',
+        role: 'public',
+        port: activePublicPort,
+      });
       return;
     }
 
@@ -133,7 +262,29 @@ export function createStocklabServer(
       return;
     }
 
-    // Metadata kartu & aturan untuk UI client (single source of truth)
+    // Blokir total semua rute/API Pengawas, Juri, Turnamen & Broadcast di port Pemain!
+    const normalizedFile = pathname.replace(/^\/+/, '');
+    if (
+      matchesBlockedPrefix(pathname, PUBLIC_PORT_BLOCKED_PREFIXES) ||
+      PUBLIC_PORT_BLOCKED_FILES.has(normalizedFile)
+    ) {
+      if (pathname.startsWith('/api/') || normalizedFile.endsWith('.js')) {
+        sendJson(res, 403, {
+          error:
+            'Akses Pengawas, Juri, Turnamen, dan Broadcast tidak tersedia di port Pemain & Penonton. Gunakan port Server khusus panitia.',
+        });
+      } else {
+        sendForbiddenPage(
+          res,
+          'Halaman Ini Khusus Port Server Panitia',
+          'Port ini khusus untuk <strong>Pemain</strong> dan <strong>Penonton Publik</strong>. Panel 20 Pengawas, Juri, Turnamen, dan Studio Broadcast dipisahkan ke port Server tersendiri.',
+          '/',
+          'Kembali ke Halaman Pemain'
+        );
+      }
+      return;
+    }
+
     if (pathname === '/api/metadata') {
       sendJson(res, 200, {
         sectors: SECTOR_CONFIGS,
@@ -144,22 +295,125 @@ export function createStocklabServer(
       return;
     }
 
-    // Informasi jaringan lokal agar pemain, pengawas, dan broadcast di Wi-Fi sama mudah terhubung
+    // Sengaja HANYA mengirim info port publik (tidak membocorkan nomor ADMIN_PORT ke peserta!)
     if (pathname === '/api/network-info') {
-      const addr = server.address();
-      const activePort =
-        addr && typeof addr === 'object' ? addr.port : port;
+      const activePublicPort = getActivePort(publicServer, configuredPublicPort);
       const lanIps = getLanIpAddresses();
       sendJson(res, 200, {
-        port: activePort,
-        localUrl: `http://localhost:${activePort}`,
-        lanUrls: lanIps.map((ip) => `http://${ip}:${activePort}`),
+        role: 'public',
+        port: activePublicPort,
+        localUrl: `http://localhost:${activePublicPort}`,
+        lanUrls: lanIps.map((ip) => `http://${ip}:${activePublicPort}`),
+      });
+      return;
+    }
+
+    if (pathname === '/api/rooms') {
+      sendJson(res, 200, { rooms: roomManager.listRooms() });
+      return;
+    }
+
+    const roomMatch = pathname.match(/^\/api\/rooms\/([A-Za-z0-9]+)$/);
+    if (roomMatch) {
+      sendJson(res, 200, roomManager.getRoomSummary(roomMatch[1]));
+      return;
+    }
+
+    if (pathname.startsWith('/api/')) {
+      sendJson(res, 404, { error: 'Endpoint tidak ditemukan.' });
+      return;
+    }
+
+    let relPath: string;
+    if (pathname === '/') {
+      relPath = 'index.html';
+    } else if (pathname === '/spectator') {
+      relPath = 'spectator.html';
+    } else {
+      relPath = normalizedFile;
+    }
+
+    await serveStaticFile(res, relPath);
+  });
+
+  // ============================================================================
+  // 2. PORT SERVER — KHUSUS 20 PENGAWAS, JURI, TURNAMEN & BROADCAST (DEFAULT 4000)
+  //    Terpisah penuh dari port Pemain & Penonton agar mudah diblokir di firewall LAN.
+  // ============================================================================
+  const adminServer = http.createServer(async (req, res) => {
+    const parsedUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+    const pathname = parsedUrl.pathname;
+    const method = (req.method ?? 'GET').toUpperCase();
+
+    if (pathname === '/health') {
+      const activeAdminPort = getActivePort(adminServer, configuredAdminPort);
+      const activePublicPort = getActivePort(publicServer, configuredPublicPort);
+      sendJson(res, 200, {
+        ok: true,
+        game: 'stocklab',
+        role: 'admin',
+        port: activeAdminPort,
+        publicPort: activePublicPort,
+      });
+      return;
+    }
+
+    if (pathname === '/favicon.ico') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    const normalizedFile = pathname.replace(/^\/+/, '');
+    if (ADMIN_PORT_BLOCKED_FILES.has(normalizedFile)) {
+      if (normalizedFile.endsWith('.js')) {
+        sendJson(res, 403, {
+          error: 'Port ini khusus Server (Pengawas, Juri, Turnamen & Broadcast). Pemain harus masuk lewat port Pemain.',
+        });
+      } else {
+        sendForbiddenPage(
+          res,
+          'Halaman Pemain Tidak Tersedia di Port Server',
+          'Port ini khusus untuk <strong>20 Pengawas Resmi, Panitia Turnamen, Juri, dan Studio Broadcast Zoom/YouTube</strong>. Peserta lomba wajib masuk melalui port Pemain.',
+          '/pengawas',
+          'Buka Pusat Komando 20 Pengawas'
+        );
+      }
+      return;
+    }
+
+    if (pathname === '/api/metadata') {
+      sendJson(res, 200, {
+        sectors: SECTOR_CONFIGS,
+        actions: ACTION_METADATA,
+        economyRecipes: ECONOMY_RECIPES,
+        timerPresets: TIMER_PRESET_META,
+      });
+      return;
+    }
+
+    if (pathname === '/api/network-info') {
+      const activeAdminPort = getActivePort(adminServer, configuredAdminPort);
+      const activePublicPort = getActivePort(publicServer, configuredPublicPort);
+      const lanIps = getLanIpAddresses();
+      const adminLanUrls = lanIps.map((ip) => `http://${ip}:${activeAdminPort}`);
+      const publicLanUrls = lanIps.map((ip) => `http://${ip}:${activePublicPort}`);
+      sendJson(res, 200, {
+        role: 'admin',
+        port: activeAdminPort,
+        localUrl: `http://localhost:${activeAdminPort}`,
+        lanUrls: adminLanUrls,
+        adminPort: activeAdminPort,
+        adminLocalUrl: `http://localhost:${activeAdminPort}`,
+        adminLanUrls,
+        publicPort: activePublicPort,
+        publicLocalUrl: `http://localhost:${activePublicPort}`,
+        publicLanUrls,
         supervisorSeatsTotal: roomManager.supervisorManager.getTotalSeats(),
       });
       return;
     }
 
-    // Telemetri kesehatan jaringan lokal (aman publik, tanpa data rahasia koin)
     if (pathname === '/api/telemetry' && method === 'GET') {
       sendJson(res, 200, {
         telemetry: roomManager.supervisorManager.getTelemetry(),
@@ -167,7 +421,6 @@ export function createStocklabServer(
       return;
     }
 
-    // Verifikasi Kode Akses Juri Utama atau 20 Pengawas Resmi
     if (pathname === '/api/judge/verify') {
       const key = parsedUrl.searchParams.get('key') ?? '';
       const identity = roomManager.verifyJudgeIdentity(key);
@@ -212,15 +465,14 @@ export function createStocklabServer(
         });
         return;
       }
-      const addr = server.address();
-      const activePort = addr && typeof addr === 'object' ? addr.port : port;
+      const activeAdminPort = getActivePort(adminServer, configuredAdminPort);
       const lanIps = getLanIpAddresses();
       const originParam = parsedUrl.searchParams.get('origin')?.trim();
       const baseOrigin =
         originParam ||
         (lanIps.length > 0
-          ? `http://${lanIps[0]}:${activePort}`
-          : `http://localhost:${activePort}`);
+          ? `http://${lanIps[0]}:${activeAdminPort}`
+          : `http://localhost:${activeAdminPort}`);
       const csv = roomManager.supervisorManager.exportCsv(baseOrigin);
       res.writeHead(200, {
         'Content-Type': 'text/csv; charset=utf-8',
@@ -372,13 +624,11 @@ export function createStocklabServer(
       return;
     }
 
-    // Daftar seluruh room aktif untuk panel Penonton / Juri Lomba
     if (pathname === '/api/rooms') {
       sendJson(res, 200, { rooms: roomManager.listRooms() });
       return;
     }
 
-    // Cek status satu room
     const roomMatch = pathname.match(/^\/api\/rooms\/([A-Za-z0-9]+)$/);
     if (roomMatch) {
       sendJson(res, 200, roomManager.getRoomSummary(roomMatch[1]));
@@ -457,7 +707,6 @@ export function createStocklabServer(
         const roundIdx = Number(rawRoundIdx);
         if (action === 'spawn-rooms') {
           const tournament = tournamentManager.spawnRoomsForRound(tCode, roundIdx);
-          // Otomatis tugaskan P01..P20 ke Meja 1..N pada babak yang baru dibuka
           roomManager.supervisorManager.autoAssignFromTournament(tournament, roundIdx);
           sendJson(res, 200, { tournament });
         } else if (action === 'start-all') {
@@ -512,57 +761,69 @@ export function createStocklabServer(
       return;
     }
 
-    // Rute khusus Penonton / Juri / Turnamen / 20 Pengawas / Studio Broadcast Zoom & YouTube
-    let relPath: string;
-    if (pathname === '/') {
-      relPath = 'index.html';
-    } else if (pathname === '/spectator' || pathname === '/juri' || pathname === '/judge') {
-      relPath = 'spectator.html';
-    } else if (pathname === '/turnamen' || pathname === '/tournament') {
-      relPath = 'tournament.html';
-    } else if (pathname === '/pengawas' || pathname === '/supervisors') {
-      relPath = 'supervisors.html';
-    } else if (pathname === '/broadcast' || pathname === '/live') {
-      relPath = 'broadcast.html';
-    } else {
-      relPath = pathname.replace(/^\/+/, '');
-    }
-
-    const resolved = path.resolve(PUBLIC_DIR, relPath);
-    if (!resolved.startsWith(PUBLIC_DIR)) {
-      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Forbidden');
+    if (pathname.startsWith('/api/')) {
+      sendJson(res, 404, { error: 'Endpoint tidak ditemukan.' });
       return;
     }
 
-    try {
-      const data = await fs.readFile(resolved);
-      const ext = path.extname(resolved).toLowerCase();
-      res.writeHead(200, {
-        'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
-        'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=60',
-      });
-      res.end(data);
-    } catch {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Not Found');
+    // Root port Server langsung mengarahkan ke Pusat Komando 20 Pengawas Resmi
+    if (pathname === '/') {
+      res.writeHead(302, { Location: `/pengawas${parsedUrl.search}` });
+      res.end();
+      return;
     }
+
+    let relPath: string;
+    if (pathname === '/pengawas' || pathname === '/supervisors') {
+      relPath = 'supervisors.html';
+    } else if (pathname === '/broadcast' || pathname === '/live') {
+      relPath = 'broadcast.html';
+    } else if (pathname === '/turnamen' || pathname === '/tournament') {
+      relPath = 'tournament.html';
+    } else if (pathname === '/juri' || pathname === '/judge' || pathname === '/spectator') {
+      relPath = 'spectator.html';
+    } else {
+      relPath = normalizedFile;
+    }
+
+    await serveStaticFile(res, relPath);
   });
 
-  const wss = new SimpleWebSocketServer(server, '/ws');
-  wss.onConnection((client) => {
-    roomManager.attachClient(client);
+  const publicWss = new SimpleWebSocketServer(publicServer, '/ws');
+  publicWss.onConnection((client) => {
+    roomManager.attachClient(client, 'public');
   });
+
+  const adminWss = new SimpleWebSocketServer(adminServer, '/ws');
+  adminWss.onConnection((client) => {
+    roomManager.attachClient(client, 'admin');
+  });
+
+  const closeServerSafe = (srv: http.Server): Promise<void> =>
+    new Promise((resolve) => {
+      if (!srv.listening) {
+        resolve();
+        return;
+      }
+      srv.close(() => resolve());
+    });
 
   const close = async () => {
     roomManager.dispose();
-    wss.closeAll();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    publicWss.closeAll();
+    adminWss.closeAll();
+    await Promise.all([closeServerSafe(publicServer), closeServerSafe(adminServer)]);
   };
 
   return {
-    server,
-    wss,
+    server: publicServer,
+    publicServer,
+    adminServer,
+    wss: publicWss,
+    publicWss,
+    adminWss,
+    publicPort: configuredPublicPort,
+    adminPort: configuredAdminPort,
     roomManager,
     tournamentManager,
     supervisorManager: roomManager.supervisorManager,
@@ -577,36 +838,56 @@ const isMain =
   path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isMain) {
-  const port = Number(process.env.PORT ?? 3000);
+  const publicPort = Number(process.env.PORT ?? 3000);
+  const adminPort =
+    process.env.ADMIN_PORT !== undefined
+      ? Number(process.env.ADMIN_PORT)
+      : publicPort + 1000;
   const host = process.env.HOST ?? '0.0.0.0';
-  const { server, judgeKey } = createStocklabServer(port);
+  const adminHost = process.env.ADMIN_HOST ?? host;
+  const { publicServer, adminServer, judgeKey } = createStocklabServer(
+    publicPort,
+    process.env.JUDGE_KEY,
+    { adminPort }
+  );
 
-  server.listen(port, host, () => {
+  Promise.all([
+    new Promise<void>((resolve) => publicServer.listen(publicPort, host, resolve)),
+    new Promise<void>((resolve) => adminServer.listen(adminPort, adminHost, resolve)),
+  ]).then(() => {
     const lanIps = getLanIpAddresses();
-    const primaryLan = lanIps[0] ? `http://${lanIps[0]}:${port}` : `http://localhost:${port}`;
+    const primaryIp = lanIps[0] ?? 'localhost';
+    const publicBase = `http://${primaryIp}:${publicPort}`;
+    const adminBase = `http://${primaryIp}:${adminPort}`;
+
     console.log('');
-    console.log('==============================================================');
-    console.log('  STOCKLAB — SERVER PERLOMBAAN LOKAL (50-100 PEMAIN)');
-    console.log('==============================================================');
-    console.log(`  Pemain (Laptop)     : http://localhost:${port}`);
+    console.log('==================================================================');
+    console.log('  STOCKLAB — ARSITEKTUR 2 PORT TERPISAH (50-100 PEMAIN)');
+    console.log('==================================================================');
+    console.log(`  [1] PORT PEMAIN & PENONTON PUBLIK (PORT ${publicPort})`);
+    console.log(`      Pemain (Laptop)     : http://localhost:${publicPort}`);
     if (lanIps.length > 0) {
       for (const ip of lanIps) {
-        console.log(`  Pemain (Wi-Fi/LAN)  : http://${ip}:${port}`);
+        console.log(`      Pemain (Wi-Fi/LAN)  : http://${ip}:${publicPort}`);
       }
     } else {
-      console.log('  Pemain (Wi-Fi/LAN)  : (tidak terdeteksi IPv4 non-loopback)');
+      console.log('      Pemain (Wi-Fi/LAN)  : (tidak terdeteksi IPv4 non-loopback)');
     }
-    console.log('--------------------------------------------------------------');
-    console.log(`  PENONTON / LAYAR    : ${primaryLan}/spectator`);
-    console.log(`  BROADCAST ZOOM/YT   : ${primaryLan}/broadcast`);
-    console.log(`  MODE TURNAMEN       : ${primaryLan}/turnamen?key=${judgeKey}`);
-    console.log(`  20 PENGAWAS RESMI   : ${primaryLan}/pengawas?key=${judgeKey}`);
-    console.log(`  JURI LOMBA (MASTER) : ${primaryLan}/juri?key=${judgeKey}`);
-    console.log(`  Master Key Panitia  : ${judgeKey}  (rahasia · khusus sisi server)`);
-    console.log('--------------------------------------------------------------');
-    console.log('  Tips: Set JUDGE_KEY=LOMBA2026 sebelum npm start agar Master');
-    console.log('  Key & seluruh 20 kode Pengawas (P01-P20) tetap konsisten.');
-    console.log('==============================================================');
+    console.log(`      Penonton Publik     : ${publicBase}/spectator`);
+    console.log('      (Rute Pengawas, Juri, Turnamen & Broadcast DIBLOKIR 403)');
+    console.log('------------------------------------------------------------------');
+    console.log(`  [2] PORT SERVER — PENGAWAS, JURI & BROADCAST (ADMIN_PORT ${adminPort})`);
+    console.log(`      20 PENGAWAS RESMI   : ${adminBase}/pengawas?key=${judgeKey}`);
+    console.log(`      BROADCAST ZOOM/YT   : ${adminBase}/broadcast`);
+    console.log(`      MODE TURNAMEN       : ${adminBase}/turnamen?key=${judgeKey}`);
+    console.log(`      PANEL JURI (MASTER) : ${adminBase}/juri?key=${judgeKey}`);
+    console.log(`      Master Key Panitia  : ${judgeKey}  (rahasia · khusus port ${adminPort})`);
+    console.log('------------------------------------------------------------------');
+    console.log('  Tips Firewall LAN:');
+    console.log(`  - SSID LOMBA-PESERTA  -> Izinkan TCP ${publicPort} saja, BLOKIR TCP ${adminPort}!`);
+    console.log(`  - SSID LOMBA-PENGAWAS -> Izinkan TCP ${adminPort} (dan ${publicPort}).`);
+    console.log(`  Custom: PORT=${publicPort} ADMIN_PORT=${adminPort} JUDGE_KEY=LOMBA2026 npm start`);
+    console.log('==================================================================');
     console.log('');
   });
 }

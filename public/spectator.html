@@ -31,18 +31,18 @@
         <div class="brand-lockup">
           <div class="brand-emblem" aria-hidden="true">SL</div>
           <div>
-            <h1 class="brand-title">STOCKLAB · PENONTON &amp; JURI</h1>
-            <p class="brand-subtitle">Layar Siaran Publik &amp; Panel Audit Juri Lomba (Sisi Server)</p>
+            <h1 id="spec-brand-title" class="brand-title">STOCKLAB · PENONTON PUBLIK</h1>
+            <p id="spec-brand-subtitle" class="brand-subtitle">Layar Siaran Publik Real-Time (Koin Peserta Dirahasiakan)</p>
           </div>
         </div>
         <div class="topbar-actions">
-          <a href="/turnamen" class="btn btn-gold btn-sm">Mode Turnamen</a>
-          <a href="/pengawas" class="btn btn-secondary btn-sm">20 Pengawas</a>
-          <a href="/broadcast" class="btn btn-secondary btn-sm">Broadcast Zoom/YT</a>
+          <a href="/pengawas" class="btn btn-gold btn-sm hidden" data-admin-only="true">20 Pengawas</a>
+          <a href="/broadcast" class="btn btn-secondary btn-sm hidden" data-admin-only="true">Broadcast Zoom/YT</a>
+          <a href="/turnamen" class="btn btn-secondary btn-sm hidden" data-admin-only="true">Mode Turnamen</a>
           <button id="btn-spec-rules-picker" class="btn btn-ghost btn-sm" type="button">
             Panduan
           </button>
-          <a href="/" class="btn btn-ghost btn-sm">← Pemain</a>
+          <a id="link-spec-back-player" href="/" class="btn btn-ghost btn-sm">← Pemain</a>
         </div>
       </header>
 
@@ -90,33 +90,35 @@
 
           <div id="role-status-box" class="modal-section" style="margin-bottom:16px;"></div>
 
-          <div class="form-group">
-            <label for="input-judge-key">Kode Akses Juri Lomba (Khusus Server)</label>
-            <p class="muted-text" style="font-size:0.8rem; margin-bottom:8px;">
-              Biarkan kosong untuk <strong>Mode Penonton Publik</strong> (koin tetap rahasia, aman untuk proyektor).
-              Masukkan kode dari terminal server untuk membuka <strong>Panel Juri Lomba</strong> (audit koin, bid aktif, &amp; spoiler kartu ekonomi).
-            </p>
-            <div class="join-row">
-              <input
-                id="input-judge-key"
-                type="password"
-                maxlength="32"
-                placeholder="Kode dari terminal server"
-                class="mono-input uppercase-input"
-                autocomplete="off"
-              />
-              <button id="btn-verify-judge" class="btn btn-gold" type="button">
-                Verifikasi
-              </button>
+          <div id="judge-auth-block" class="hidden">
+            <div class="form-group">
+              <label for="input-judge-key">Kode Akses Juri / Pengawas (Port Server)</label>
+              <p class="muted-text" style="font-size:0.8rem; margin-bottom:8px;">
+                Biarkan kosong untuk <strong>Mode Penonton Publik</strong> (koin tetap rahasia).
+                Masukkan Master Key atau kode <strong>Pengawas Resmi (P01–P20)</strong> untuk membuka <strong>Panel Audit Juri</strong> (koin, bid aktif, &amp; spoiler kartu ekonomi).
+              </p>
+              <div class="join-row">
+                <input
+                  id="input-judge-key"
+                  type="password"
+                  maxlength="32"
+                  placeholder="Master Key atau P01-XXXXXX"
+                  class="mono-input uppercase-input"
+                  autocomplete="off"
+                />
+                <button id="btn-verify-judge" class="btn btn-gold" type="button">
+                  Verifikasi
+                </button>
+              </div>
             </div>
+
+            <button id="btn-clear-judge" class="btn btn-ghost btn-sm btn-full hidden" type="button">
+              Kunci Kembali ke Mode Penonton Publik
+            </button>
           </div>
 
-          <button id="btn-clear-judge" class="btn btn-ghost btn-sm btn-full hidden" type="button">
-            Kunci Kembali ke Mode Penonton Publik
-          </button>
-
-          <p class="tip-footnote">
-            Keamanan lomba: pemain biasa di jaringan Wi-Fi tidak bisa membuka data koin lawan tanpa Kode Akses Juri yang hanya tampil di terminal server.
+          <p id="spec-security-footnote" class="tip-footnote">
+            Keamanan 2 port: port Pemain &amp; Penonton tidak pernah mengirim koin rahasia atau membuka login Juri.
           </p>
         </aside>
       </div>

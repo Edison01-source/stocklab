@@ -18,27 +18,31 @@ Dibangun dengan **TypeScript (Node.js 22+ native)** dan **Vanilla HTML/CSS/JS** 
    npm start
    ```
    *(Atau gunakan `npm run dev` agar server otomatis restart saat kamu mengubah kode di `src/`.)*
-3. Terminal akan menampilkan alamat lokal dan Wi-Fi/LAN:
+3. Terminal akan menampilkan **2 port terpisah**:
    ```text
-   Laptop ini : http://localhost:3000
-   Wi-Fi/LAN  : http://192.168.1.xx:3000
+   [1] PORT PEMAIN & PENONTON PUBLIK (PORT 3000)
+       Pemain (Laptop)     : http://localhost:3000
+       Pemain (Wi-Fi/LAN)  : http://192.168.1.xx:3000
+       Penonton Publik     : http://192.168.1.xx:3000/spectator
+
+   [2] PORT SERVER — PENGAWAS, JURI & BROADCAST (ADMIN_PORT 4000)
+       20 PENGAWAS RESMI   : http://192.168.1.xx:4000/pengawas?key=<KODE>
+       BROADCAST ZOOM/YT   : http://192.168.1.xx:4000/broadcast
+       MODE TURNAMEN       : http://192.168.1.xx:4000/turnamen?key=<KODE>
+       PANEL JURI (MASTER) : http://192.168.1.xx:4000/juri?key=<KODE>
    ```
 4. **Testing lintas perangkat (HP & Laptop):**
-   - Pastikan HP/laptop teman terhubung ke **Wi-Fi yang sama** (atau hotspot HP).
-   - Buka alamat `http://192.168.1.xx:3000` di browser HP masing-masing.
+   - Pastikan HP/laptop peserta terhubung ke **Wi-Fi yang sama** (atau hotspot HP).
+   - Buka alamat **Port Pemain (`:3000`)** `http://192.168.1.xx:3000` di browser HP masing-masing.
    - Saat membuat room, Host dapat memilih **Ikut Bermain (Host + Pemain)** atau **Juri / Host Saja (Tidak Ikut Main)** — jika memilih *Juri / Host Saja*, Host tidak menempati slot 3–5 pemain dan otomatis masuk ke Panel Juri Lomba saat pertandingan dimulai!
    - Bagikan **Kode Room** (4 huruf) atau link langsung `/?room=XXXX` ke peserta.
 5. **Testing sendiri di 1 laptop:**
    - Buka 3 tab browser ke `http://localhost:3000` (setiap tab punya sesi terpisah via `sessionStorage`), **atau**
    - Klik **"+ Tambah Bot AI"** di dalam Lobby untuk langsung bermain melawan Bot!
-6. **Mode Penonton / Proyektor & Panel Juri Lomba (Sisi Server):**
-   - **Penonton / Layar Proyektor Publik:** buka `http://localhost:3000/spectator` (atau lewat tombol **Penonton / Juri** di pojok kanan atas halaman utama). Koin & bid rahasia pemain tetap disembunyikan oleh server sehingga aman ditampilkan di proyektor.
-   - **Panel Juri Lomba (Audit Penuh):** buka link 1-klik `http://localhost:3000/juri?key=<KODE>` yang tampil di terminal server saat `npm start` (atau masukkan **Kode Akses Juri** di halaman `/spectator`). Juri dapat melihat klasemen kekayaan bersih sementara, koin & bid aktif, intipan *Info Bursa*, spoiler 4 kartu ekonomi, toggle **Mode Proyektor**, kontrol lanjut Fase Ekonomi, serta **Export CSV / JSON**.
-   - Untuk memakai kode juri tetap selama acara lomba, jalankan dengan variabel lingkungan `JUDGE_KEY`, misalnya: `JUDGE_KEY=LOMBA26 npm start`.
-
-7. **Mode Turnamen / Bracket Maker (Banyak Meja Sekaligus):**
-   - Buka `http://localhost:3000/turnamen` (tampilan papan bracket publik untuk peserta & proyektor) atau `http://localhost:3000/turnamen?key=<KODE>` untuk **Panel Panitia**.
-   - Masukkan daftar 3–100 peserta, pilih ukuran meja (`3–5` pemain/meja), ukuran Grand Final, dan preset Timer. Sistem otomatis membagi peserta ke meja seimbang (Babak Penyisihan → Semifinal → Grand Final), membuat seluruh room Stocklab serentak dalam 1 klik, memantau progres live tiap meja, mengimpor skor akhir otomatis (atau input skor manual), serta meloloskan pemenang + wildcard ke babak berikutnya.
+6. **Pemisahan Port Pemain/Penonton (`3000`) vs Port Server (`4000`):**
+   - **Port `3000` (`PORT`):** Khusus **Pemain** (`/`) dan **Penonton Publik** (`/spectator`, koin & bid rahasia tidak pernah dikirim). Semua rute & API `/pengawas`, `/broadcast`, `/turnamen`, dan `/juri` **diblokir `403 Forbidden`**.
+   - **Port `4000` (`ADMIN_PORT`):** Khusus **20 Pengawas Resmi (`P01`–`P20`)**, **Panel Juri**, **Mode Turnamen**, dan **Studio Broadcast Zoom/YouTube**. Aksi bermain peserta ditolak di port ini, dan pada jaringan lomba 50–100 pemain port `4000` dapat langsung diblokir untuk Wi-Fi peserta lewat firewall router (lihat `docs/TOURNAMENT_NETWORK_BLUEPRINT.md`).
+   - Untuk memakai port & kode juri tetap selama acara lomba, jalankan misalnya: `PORT=3000 ADMIN_PORT=4000 JUDGE_KEY=LOMBA2026 npm start`.
 
 ### Menjalankan Tes Otomatis
 ```bash

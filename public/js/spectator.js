@@ -35,6 +35,8 @@ let metadata = null;
 let currentState = null;
 
 const specState = {
+  serverRole: 'public', // 'public' | 'admin'
+  publicOrigin: '',
   watchingRoom: null,
   judgeKey: '',
   isJudgeVerified: false,
@@ -47,6 +49,11 @@ const specState = {
 const els = {
   pickerView: document.getElementById('spec-picker'),
   liveView: document.getElementById('spec-live'),
+  brandTitle: document.getElementById('spec-brand-title'),
+  brandSubtitle: document.getElementById('spec-brand-subtitle'),
+  judgeAuthBlock: document.getElementById('judge-auth-block'),
+  backPlayerLink: document.getElementById('link-spec-back-player'),
+  securityFootnote: document.getElementById('spec-security-footnote'),
   wsStatus: document.getElementById('ws-status-spec'),
   roomsDirectory: document.getElementById('rooms-directory'),
   roleStatusBox: document.getElementById('role-status-box'),
@@ -191,6 +198,12 @@ async function fetchRooms() {
 }
 
 async function verifyJudgeKey(rawKey, silent = false) {
+  if (specState.serverRole !== 'admin') {
+    specState.judgeKey = '';
+    specState.isJudgeVerified = false;
+    renderRoleStatus();
+    return false;
+  }
   const key = rawKey.trim().toUpperCase();
   if (!key) {
     specState.judgeKey = '';
@@ -238,37 +251,53 @@ function startWatchingRoom(roomCode) {
   }
   sendWs('watch_room', {
     roomCode: code,
-    judgeKey: specState.isJudgeVerified ? specState.judgeKey : '',
+    judgeKey:
+      specState.serverRole === 'admin' && specState.isJudgeVerified
+        ? specState.judgeKey
+        : '',
   });
 }
 
 function renderRoleStatus() {
-  if (specState.isJudgeVerified) {
+  if (specState.serverRole === 'admin' && specState.isJudgeVerified) {
     els.roleStatusBox.style.background = 'var(--gold-soft)';
     els.roleStatusBox.style.borderColor = '#d9b86c';
     els.roleStatusBox.innerHTML = `
       <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-        <strong>Mode Juri Lomba (Terverifikasi ✓)</strong>
-        <span class="tag tag-gold">Akses Server</span>
+        <strong>Mode Juri / Pengawas (Terverifikasi ✓)</strong>
+        <span class="tag tag-gold">Port Server</span>
       </div>
       <p class="muted-text" style="font-size:0.82rem; margin-top:4px;">
         Kamu dapat melihat seluruh koin tunai, bid rahasia, estimasi kekayaan bersih, intipan Info Bursa, spoiler kartu ekonomi, dan export hasil CSV/JSON.
       </p>
     `;
-    els.btnClearJudge.classList.remove('hidden');
-  } else {
+    els.btnClearJudge?.classList.remove('hidden');
+  } else if (specState.serverRole === 'public') {
     els.roleStatusBox.style.background = 'var(--emerald-soft)';
     els.roleStatusBox.style.borderColor = '#a9d5c4';
     els.roleStatusBox.innerHTML = `
       <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
         <strong>Mode Penonton Publik</strong>
+        <span class="tag tag-emerald">Port Publik Aman</span>
+      </div>
+      <p class="muted-text" style="font-size:0.82rem; margin-top:4px;">
+        Menampilkan papan harga, kartu bursa, portofolio publik, dan hasil ekonomi secara real-time. Koin &amp; bid pemain tidak dikirim ke port ini; panel Juri &amp; 20 Pengawas dipisahkan di port Server panitia.
+      </p>
+    `;
+    els.btnClearJudge?.classList.add('hidden');
+  } else {
+    els.roleStatusBox.style.background = 'var(--emerald-soft)';
+    els.roleStatusBox.style.borderColor = '#a9d5c4';
+    els.roleStatusBox.innerHTML = `
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+        <strong>Mode Penonton Server</strong>
         <span class="tag tag-emerald">Aman Proyektor</span>
       </div>
       <p class="muted-text" style="font-size:0.82rem; margin-top:4px;">
-        Menampilkan papan harga, kartu bursa, portofolio publik, dan hasil ekonomi secara real-time. Koin &amp; bid pemain tetap rahasia.
+        Menampilkan papan harga, kartu bursa, portofolio publik, dan hasil ekonomi secara real-time. Masukkan Kode Juri / Pengawas di bawah untuk membuka audit koin rahasia.
       </p>
     `;
-    els.btnClearJudge.classList.add('hidden');
+    els.btnClearJudge?.classList.add('hidden');
   }
 }
 
@@ -411,17 +440,52 @@ async function bootstrap() {
   initAudioUnlock();
   startTimerTicker();
   try {
-    const metaRes = await fetch('/api/metadata');
+    const [metaRes, netRes] = await Promise.all([
+      fetch('/api/metadata'),
+      fetch('/api/network-info'),
+    ]);
     if (metaRes.ok) metadata = await metaRes.json();
+    if (netRes.ok) {
+      const net = await netRes.json();
+      specState.serverRole = net.role === 'admin' ? 'admin' : 'public';
+      specState.publicOrigin =
+        net.publicLanUrls?.[0] ?? net.publicLocalUrl ?? '';
+      if (specState.serverRole === 'admin') {
+        document.title = 'Stocklab — Panel Juri & Audit Server';
+        if (els.brandTitle) els.brandTitle.textContent = 'STOCKLAB · PANEL JURI & AUDIT';
+        if (els.brandSubtitle) {
+          els.brandSubtitle.textContent =
+            'Panel Audit Juri & 20 Pengawas Resmi (Port Server Terpisah)';
+        }
+        document
+          .querySelectorAll('[data-admin-only="true"]')
+          .forEach((node) => node.classList.remove('hidden'));
+        els.judgeAuthBlock?.classList.remove('hidden');
+        if (els.backPlayerLink) {
+          if (specState.publicOrigin) {
+            els.backPlayerLink.href = specState.publicOrigin;
+            els.backPlayerLink.target = '_blank';
+            els.backPlayerLink.rel = 'noopener';
+            els.backPlayerLink.textContent = `Port Pemain (:${net.publicPort ?? 3000}) ↗`;
+          } else {
+            els.backPlayerLink.classList.add('hidden');
+          }
+        }
+        if (els.securityFootnote) {
+          els.securityFootnote.textContent =
+            'Port Server terpisah: seluruh login Juri, 20 Pengawas, Turnamen, dan Broadcast hanya aktif di port ini.';
+        }
+      }
+    }
   } catch {
-    // fallback
+    // fallback tetap mode publik aman
   }
 
   const params = new URLSearchParams(window.location.search);
   const keyFromUrl = params.get('key');
   const roomFromUrl = params.get('room');
 
-  if (keyFromUrl) {
+  if (keyFromUrl && specState.serverRole === 'admin') {
     await verifyJudgeKey(keyFromUrl, true);
   } else {
     renderRoleStatus();

@@ -144,27 +144,34 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
 
   it('supports Public Spectator (strictly hiding coins) and authenticated Server Judge (full audit + live bids + upcoming economy)', async () => {
     const app = createStocklabServer(0, 'JURI99');
-    await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));
-    const port = (app.server.address() as AddressInfo).port;
-    const baseUrl = `http://127.0.0.1:${port}`;
-    const wsUrl = `ws://127.0.0.1:${port}/ws`;
+    await Promise.all([
+      new Promise<void>((resolve) => app.publicServer.listen(0, '127.0.0.1', resolve)),
+      new Promise<void>((resolve) => app.adminServer.listen(0, '127.0.0.1', resolve)),
+    ]);
+    const publicPort = (app.publicServer.address() as AddressInfo).port;
+    const adminPort = (app.adminServer.address() as AddressInfo).port;
+    assert.notEqual(publicPort, adminPort);
+    const publicUrl = `http://127.0.0.1:${publicPort}`;
+    const adminUrl = `http://127.0.0.1:${adminPort}`;
+    const publicWsUrl = `ws://127.0.0.1:${publicPort}/ws`;
+    const adminWsUrl = `ws://127.0.0.1:${adminPort}/ws`;
 
-    const p1 = new TestWsClient(wsUrl);
-    const p2 = new TestWsClient(wsUrl);
-    const p3 = new TestWsClient(wsUrl);
-    const pubSpec = new TestWsClient(wsUrl);
-    const judgeSpec = new TestWsClient(wsUrl);
+    const p1 = new TestWsClient(publicWsUrl);
+    const p2 = new TestWsClient(publicWsUrl);
+    const p3 = new TestWsClient(publicWsUrl);
+    const pubSpec = new TestWsClient(publicWsUrl);
+    const judgeSpec = new TestWsClient(adminWsUrl);
 
     try {
-      // Verifikasi halaman /spectator & /juri dan endpoint /api/judge/verify
-      const specPage = await fetch(`${baseUrl}/spectator`);
+      // Verifikasi halaman /spectator di port Publik & /juri + /api/judge/verify di port Server
+      const specPage = await fetch(`${publicUrl}/spectator`);
       assert.equal(specPage.status, 200);
-      const juriPage = await fetch(`${baseUrl}/juri`);
+      const juriPage = await fetch(`${adminUrl}/juri`);
       assert.equal(juriPage.status, 200);
 
-      const badVerify = await (await fetch(`${baseUrl}/api/judge/verify?key=SALAH`)).json() as { valid: boolean };
+      const badVerify = await (await fetch(`${adminUrl}/api/judge/verify?key=SALAH`)).json() as { valid: boolean };
       assert.equal(badVerify.valid, false);
-      const okVerify = await (await fetch(`${baseUrl}/api/judge/verify?key=juri99`)).json() as { valid: boolean };
+      const okVerify = await (await fetch(`${adminUrl}/api/judge/verify?key=juri99`)).json() as { valid: boolean };
       assert.equal(okVerify.valid, true);
 
       await Promise.all([
@@ -186,7 +193,7 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
       await p3.nextMessage((m) => m.type === 'session_joined');
 
       // Cek /api/rooms menampilkan room aktif
-      const roomsRes = await (await fetch(`${baseUrl}/api/rooms`)).json() as {
+      const roomsRes = await (await fetch(`${publicUrl}/api/rooms`)).json() as {
         rooms: Array<{ roomCode: string; playerCount: number }>;
       };
       assert.equal(roomsRes.rooms.length, 1);
@@ -209,9 +216,14 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
       p1.send('submit_bid', { amount: 4 });
       await p1.nextMessage((m) => m.type === 'state_update');
 
-      // 1) Penonton Publik mencoba pakai kode juri salah -> wajib ditolak!
-      pubSpec.send('watch_room', { roomCode, judgeKey: 'WRONG1' });
-      const errMsg = await pubSpec.nextMessage((m) => m.type === 'error');
+      // 1a) Penonton Publik mencoba kirim judgeKey di port Publik -> wajib ditolak di level port!
+      pubSpec.send('watch_room', { roomCode, judgeKey: 'JURI99' });
+      const portErrMsg = await pubSpec.nextMessage((m) => m.type === 'error');
+      assert.match(String(portErrMsg.message), /dinonaktifkan di port Pemain/);
+
+      // 1b) Klien di port Server memakai kode juri salah -> wajib ditolak!
+      judgeSpec.send('watch_room', { roomCode, judgeKey: 'WRONG1' });
+      const errMsg = await judgeSpec.nextMessage((m) => m.type === 'error');
       assert.match(String(errMsg.message), /Kode Akses Juri tidak valid/);
 
       // 2) Penonton Publik masuk tanpa judgeKey -> koin & bid tetap RAHASIA!
@@ -238,7 +250,7 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
       const forbiddenMsg = await pubSpec.nextMessage((m) => m.type === 'error');
       assert.match(String(forbiddenMsg.message), /Hanya Juri terverifikasi/);
 
-      // 3) Juri Lomba masuk dengan Kode Akses Juri yang benar -> dapat audit lengkap!
+      // 3) Juri Lomba masuk lewat port Server dengan Kode Akses Juri yang benar -> dapat audit lengkap!
       judgeSpec.send('watch_room', { roomCode, judgeKey: 'JURI99' });
       const joinedJudge = await judgeSpec.nextMessage((m) => m.type === 'spectator_joined');
       assert.equal(joinedJudge.mode, 'judge');
@@ -577,8 +589,8 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
 
   it('manages multi-table Tournament Bracket Maker (12 players -> 3 tables -> wildcard + table winners -> Grand Final with live rooms)', async () => {
     const app = createStocklabServer(0, 'PANITIA1', { timerScale: 0.01 });
-    await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));
-    const port = (app.server.address() as AddressInfo).port;
+    await new Promise<void>((resolve) => app.adminServer.listen(0, '127.0.0.1', resolve));
+    const port = (app.adminServer.address() as AddressInfo).port;
     const baseUrl = `http://127.0.0.1:${port}`;
 
     try {
@@ -786,9 +798,14 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
 
   it('serves all visual card illustrations (.webp), sector/UI SVG icons, and FX/SFX modules with HTTP 200 and proper MIME types', async () => {
     const app = createStocklabServer(0);
-    await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));
-    const port = (app.server.address() as AddressInfo).port;
-    const baseUrl = `http://127.0.0.1:${port}`;
+    await Promise.all([
+      new Promise<void>((resolve) => app.publicServer.listen(0, '127.0.0.1', resolve)),
+      new Promise<void>((resolve) => app.adminServer.listen(0, '127.0.0.1', resolve)),
+    ]);
+    const publicPort = (app.publicServer.address() as AddressInfo).port;
+    const adminPort = (app.adminServer.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${publicPort}`;
+    const adminUrl = `http://127.0.0.1:${adminPort}`;
 
     try {
       const cardAssets = [
@@ -838,12 +855,15 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
         '/js/fx.js',
         '/js/sfx.js',
         '/js/economyPlayback.js',
-        '/js/tournamentDashboard.js',
       ]) {
         const res = await fetch(`${baseUrl}${scriptPath}`);
         assert.equal(res.status, 200, `Expected HTTP 200 for ${scriptPath}`);
         assert.match(res.headers.get('content-type') ?? '', /application\/javascript/);
       }
+
+      const dashScriptRes = await fetch(`${adminUrl}/js/tournamentDashboard.js`);
+      assert.equal(dashScriptRes.status, 200);
+      assert.match(dashScriptRes.headers.get('content-type') ?? '', /application\/javascript/);
     } finally {
       await app.close();
     }
@@ -851,8 +871,8 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
 
   it('streams live Full Table Dashboard & Leaderboard updates over WebSocket with strict Public coin privacy vs Judge live Net Worth audit', async () => {
     const app = createStocklabServer(0, 'DASH88');
-    await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));
-    const port = (app.server.address() as AddressInfo).port;
+    await new Promise<void>((resolve) => app.adminServer.listen(0, '127.0.0.1', resolve));
+    const port = (app.adminServer.address() as AddressInfo).port;
     const baseUrl = `http://127.0.0.1:${port}`;
     const wsUrl = `ws://127.0.0.1:${port}/ws`;
 
@@ -1082,8 +1102,8 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
 
   it('supports 100-player tournament (20 tables), 20 official supervisor seats (P01-P20), incident reporting, and 1 public-safe Zoom/YouTube broadcast feed', async () => {
     const app = createStocklabServer(0, 'LOMBA100');
-    await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', () => resolve()));
-    const address = app.server.address();
+    await new Promise<void>((resolve) => app.adminServer.listen(0, '127.0.0.1', () => resolve()));
+    const address = app.adminServer.address();
     assert.ok(address && typeof address === 'object');
     const port = address.port;
     const baseUrl = `http://127.0.0.1:${port}`;
@@ -1262,6 +1282,126 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
       await app.close();
     }
   });
+
+  it('enforces strict 2-port separation: blocks Pengawas, Broadcast, Turnamen & Judge on Public port and blocks Player gameplay on Admin port', async () => {
+    // Menolak jika PORT dan ADMIN_PORT diset ke angka yang sama
+    assert.throws(
+      () => createStocklabServer(3000, 'SPLIT26', { adminPort: 3000 }),
+      /wajib menggunakan port yang berbeda/
+    );
+
+    const app = createStocklabServer(0, 'SPLIT26');
+    await Promise.all([
+      new Promise<void>((resolve) => app.publicServer.listen(0, '127.0.0.1', resolve)),
+      new Promise<void>((resolve) => app.adminServer.listen(0, '127.0.0.1', resolve)),
+    ]);
+    const publicPort = (app.publicServer.address() as AddressInfo).port;
+    const adminPort = (app.adminServer.address() as AddressInfo).port;
+    assert.notEqual(publicPort, adminPort);
+
+    const publicUrl = `http://127.0.0.1:${publicPort}`;
+    const adminUrl = `http://127.0.0.1:${adminPort}`;
+    const publicWs = new TestWsClient(`ws://127.0.0.1:${publicPort}/ws`);
+    const adminWs = new TestWsClient(`ws://127.0.0.1:${adminPort}/ws`);
+
+    try {
+      // 1. Port Publik mengizinkan / dan /spectator, namun memblokir TOTAL (403) seluruh rute & API Server
+      assert.equal((await fetch(`${publicUrl}/`)).status, 200);
+      assert.equal((await fetch(`${publicUrl}/spectator`)).status, 200);
+
+      const blockedOnPublic = [
+        '/pengawas',
+        '/supervisors',
+        '/broadcast',
+        '/live',
+        '/juri',
+        '/judge',
+        '/turnamen',
+        '/tournament',
+        '/supervisors.html',
+        '/broadcast.html',
+        '/tournament.html',
+        '/js/supervisors.js',
+        '/js/broadcast.js',
+        '/js/tournament.js',
+        '/api/supervisors',
+        '/api/judge/verify?key=SPLIT26',
+        '/api/tournaments',
+        '/api/telemetry',
+      ];
+      for (const p of blockedOnPublic) {
+        const res = await fetch(`${publicUrl}${p}`);
+        assert.equal(res.status, 403, `Expected HTTP 403 on Public port for ${p}`);
+      }
+
+      // 2. /api/network-info di Port Publik TIDAK membocorkan adminPort ke perangkat peserta
+      const pubNet = (await (await fetch(`${publicUrl}/api/network-info`)).json()) as Record<string, unknown>;
+      assert.equal(pubNet.role, 'public');
+      assert.equal(pubNet.port, publicPort);
+      assert.equal(pubNet.adminPort, undefined);
+      assert.equal(pubNet.adminLanUrls, undefined);
+
+      // 3. Port Server: / redirect ke /pengawas, /index.html & /js/app.js diblokir 403, semua panel server 200
+      const adminRoot = await fetch(`${adminUrl}/`, { redirect: 'manual' });
+      assert.equal(adminRoot.status, 302);
+      assert.equal(adminRoot.headers.get('location'), '/pengawas');
+      assert.equal((await fetch(`${adminUrl}/index.html`)).status, 403);
+      assert.equal((await fetch(`${adminUrl}/js/app.js`)).status, 403);
+      assert.equal((await fetch(`${adminUrl}/pengawas`)).status, 200);
+      assert.equal((await fetch(`${adminUrl}/broadcast`)).status, 200);
+      assert.equal((await fetch(`${adminUrl}/turnamen`)).status, 200);
+      assert.equal((await fetch(`${adminUrl}/juri`)).status, 200);
+
+      // 4. /api/network-info di Port Server menampilkan kedua port secara akurat & CSV pengawas memakai port Server
+      const adminNet = (await (await fetch(`${adminUrl}/api/network-info`)).json()) as {
+        role: string;
+        adminPort: number;
+        publicPort: number;
+      };
+      assert.equal(adminNet.role, 'admin');
+      assert.equal(adminNet.adminPort, adminPort);
+      assert.equal(adminNet.publicPort, publicPort);
+
+      const csvRes = await fetch(`${adminUrl}/api/supervisors/export.csv?key=SPLIT26`);
+      assert.equal(csvRes.status, 200);
+      const csvText = await csvRes.text();
+      assert.ok(
+        csvText.includes(`:${adminPort}/pengawas`),
+        `Link CSV pengawas wajib mengarah ke port Server (:${adminPort})`
+      );
+
+      // 5. Isolasi WebSocket dua arah:
+      //    - Port Publik menolak watch_supervisors, register_broadcast, watch_tournament, dan watch_room+judgeKey
+      //    - Port Server menolak create_room & join_room dari pemain
+      await Promise.all([publicWs.waitOpen(), adminWs.waitOpen()]);
+
+      publicWs.send('watch_supervisors', { judgeKey: 'SPLIT26' });
+      assert.match(String((await publicWs.nextMessage((m) => m.type === 'error')).message), /tidak tersedia di port Pemain/);
+
+      publicWs.send('register_broadcast', {});
+      assert.match(String((await publicWs.nextMessage((m) => m.type === 'error')).message), /tidak tersedia di port Pemain/);
+
+      publicWs.send('watch_tournament', { tournamentCode: 'T1234' });
+      assert.match(String((await publicWs.nextMessage((m) => m.type === 'error')).message), /tidak tersedia di port Pemain/);
+
+      adminWs.send('create_room', { playerName: 'Penyusup' });
+      assert.match(String((await adminWs.nextMessage((m) => m.type === 'error')).message), /Port ini khusus Server/);
+
+      // Pemain tetap bisa membuat room di Port Publik dan diaudit Pengawas dari Port Server secara real-time!
+      publicWs.send('create_room', { playerName: 'PemainAsli' });
+      const created = await publicWs.nextMessage((m) => m.type === 'session_joined');
+      const roomCode = String(created.roomCode);
+
+      adminWs.send('watch_room', { roomCode, judgeKey: 'SPLIT26' });
+      const judgeJoined = await adminWs.nextMessage((m) => m.type === 'spectator_joined');
+      assert.equal(judgeJoined.mode, 'judge');
+    } finally {
+      publicWs.close();
+      adminWs.close();
+      await app.close();
+    }
+  });
 });
+
 
 
