@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Stocklab — 20 Sisi Pengawas Resmi &amp; Pusat Komando Jaringan Lokal</title>
+  <meta
+    name="description"
+    content="Pusat komando 20 sisi pengawas resmi perlombaan Stocklab (50-100 pemain), monitoring koneksi jaringan lokal real-time, dan pelaporan insiden meja."
+  />
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230F5C46'/%3E%3Ctext x='32' y='42' text-anchor='middle' font-family='sans-serif' font-weight='700' font-size='28' fill='%23F6E7C1'%3ESL%3C/text%3E%3C/svg%3E"
+  />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="supervisors-app" class="app-shell">
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <!-- Login Gate (Master Key Ketua Juri atau Kode P01-P20) -->
+    <section id="sup-login-view" class="entry-view">
+      <header class="entry-header">
+        <div class="brand-lockup">
+          <div class="brand-emblem" aria-hidden="true">SL</div>
+          <div>
+            <h1 class="brand-title">20 SISI PENGAWAS RESMI</h1>
+            <p class="brand-subtitle">Pusat Komando Perlombaan Lokal (50–100 Pemain · 20 Meja)</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <a href="/broadcast" class="btn btn-gold btn-sm">Broadcast Zoom / YT</a>
+          <a href="/turnamen" class="btn btn-secondary btn-sm">Mode Turnamen</a>
+          <a href="/spectator" class="btn btn-secondary btn-sm">Penonton / Juri</a>
+          <a href="/" class="btn btn-ghost btn-sm">← Pemain</a>
+        </div>
+      </header>
+
+      <div class="entry-grid">
+        <article class="surface-card entry-hero">
+          <p class="eyebrow">Arsitektur Pengawasan Lomba · 20 Kursi Resmi (P01–P20)</p>
+          <h2>Setiap meja diawasi 1 Pengawas Resmi dengan kode unik &amp; audit real-time.</h2>
+          <p class="lead-text">
+            Untuk perlombaan skala <strong>50–100 pemain</strong> (10–20 meja paralel), server menyediakan
+            <strong>20 sisi pengawas resmi (<code>P01</code>–<code>P20</code>)</strong>. Setiap pengawas memiliki
+            kode akses unik, penugasan meja otomatis, panel audit koin rahasia meja tugasnya, kontrol jeda timer,
+            serta tombol laporan insiden langsung ke Panitia Pusat.
+          </p>
+          <dl class="feature-strip">
+            <div>
+              <dt>1. Ketua Juri / Panitia Pusat (Master Key)</dt>
+              <dd>Masuk pakai Master Key dari terminal server untuk melihat status online 20 pengawas, auto-bagi meja turnamen, cetak/export CSV kartu akses, dan tangani insiden.</dd>
+            </div>
+            <div>
+              <dt>2. Pengawas Meja Resmi (P01 s/d P20)</dt>
+              <dd>Masuk pakai link 1-klik atau kode kursi (<code>P01-XXXXXX</code>) untuk langsung masuk ke panel audit meja tugasnya tanpa mengetahui kode pengawas lain.</dd>
+            </div>
+            <div>
+              <dt>3. Siaran Publik Zoom / YouTube Terpisah</dt>
+              <dd>Gunakan halaman <code>/broadcast</code> khusus OBS/Zoom/YouTube yang dijamin bebas bocoran koin rahasia peserta.</dd>
+            </div>
+          </dl>
+        </article>
+
+        <section class="surface-card entry-panel" aria-label="Verifikasi Pengawas">
+          <div class="connection-badge" id="ws-status-sup-login">
+            <span class="status-dot"></span>
+            <span class="status-label">Menghubungkan server...</span>
+          </div>
+
+          <h3 style="margin-bottom:6px;">Masuk Pusat Pengawas</h3>
+          <p class="muted-text" style="font-size:0.84rem; margin-bottom:14px;">
+            Masukkan <strong>Master Key Panitia</strong> (dari terminal server) atau <strong>Kode Pengawas Resmi</strong> (mis. <code>P01-A1B2C3</code>).
+          </p>
+
+          <div class="form-group">
+            <label for="input-sup-key">Kode Akses Ketua Juri / Pengawas (P01–P20)</label>
+            <div class="join-row">
+              <input
+                id="input-sup-key"
+                type="password"
+                maxlength="32"
+                placeholder="Master Key atau P01-XXXXXX"
+                class="mono-input uppercase-input"
+                autocomplete="off"
+              />
+              <button id="btn-sup-login" class="btn btn-primary" type="button">
+                Masuk
+              </button>
+            </div>
+          </div>
+
+          <div id="sup-login-telemetry" class="modal-section" style="margin-top:14px;">
+            <p class="muted-text" style="font-size:0.82rem;">Memuat status jaringan lokal...</p>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- Authenticated Command Center / Individual Supervisor Console -->
+    <section id="sup-dashboard-view" class="game-view hidden">
+      <header id="sup-topbar" class="game-topbar"></header>
+      <main id="sup-main"></main>
+    </section>
+  </div>
+
+  <script type="module" src="/js/supervisors.js"></script>
+</body>
+</html>

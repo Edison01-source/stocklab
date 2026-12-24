@@ -83,18 +83,37 @@ export function createStocklabServer(
   const roomManager = new RoomManager(judgeKey, options);
   const tournamentManager = new TournamentManager(roomManager);
 
-  const requireJudgeAuth = (
+  const extractAuthKey = (
     req: http.IncomingMessage,
-    body: Record<string, unknown> = {}
-  ): boolean => {
+    body: Record<string, unknown> = {},
+    parsedUrl?: URL
+  ): string => {
     const headerKey = req.headers['x-judge-key'];
     const rawKey =
       typeof headerKey === 'string'
         ? headerKey
         : typeof body.judgeKey === 'string'
         ? body.judgeKey
-        : '';
-    return rawKey.trim().length > 0 && roomManager.verifyJudgeKey(rawKey);
+        : parsedUrl?.searchParams.get('key') ?? '';
+    return rawKey.trim();
+  };
+
+  const requireJudgeAuth = (
+    req: http.IncomingMessage,
+    body: Record<string, unknown> = {},
+    parsedUrl?: URL
+  ): boolean => {
+    const rawKey = extractAuthKey(req, body, parsedUrl);
+    return rawKey.length > 0 && roomManager.verifyJudgeKey(rawKey);
+  };
+
+  const requireMasterJudgeAuth = (
+    req: http.IncomingMessage,
+    body: Record<string, unknown> = {},
+    parsedUrl?: URL
+  ): boolean => {
+    const rawKey = extractAuthKey(req, body, parsedUrl);
+    return rawKey.length > 0 && roomManager.verifyMasterJudgeKey(rawKey);
   };
 
   const server = http.createServer(async (req, res) => {
@@ -102,7 +121,7 @@ export function createStocklabServer(
     const pathname = parsedUrl.pathname;
     const method = (req.method ?? 'GET').toUpperCase();
 
-    // Health endpoint (siap untuk Cloud Run / Render / Railway)
+    // Health endpoint (siap untuk Cloud Run / Render / Railway / monitor LAN)
     if (pathname === '/health') {
       sendJson(res, 200, { ok: true, game: 'stocklab' });
       return;
@@ -125,7 +144,7 @@ export function createStocklabServer(
       return;
     }
 
-    // Informasi jaringan lokal agar pemain di Wi-Fi sama mudah join
+    // Informasi jaringan lokal agar pemain, pengawas, dan broadcast di Wi-Fi sama mudah terhubung
     if (pathname === '/api/network-info') {
       const addr = server.address();
       const activePort =
@@ -135,14 +154,221 @@ export function createStocklabServer(
         port: activePort,
         localUrl: `http://localhost:${activePort}`,
         lanUrls: lanIps.map((ip) => `http://${ip}:${activePort}`),
+        supervisorSeatsTotal: roomManager.supervisorManager.getTotalSeats(),
       });
       return;
     }
 
-    // Verifikasi Kode Akses Juri (hanya diketahui dari terminal sisi server)
+    // Telemetri kesehatan jaringan lokal (aman publik, tanpa data rahasia koin)
+    if (pathname === '/api/telemetry' && method === 'GET') {
+      sendJson(res, 200, {
+        telemetry: roomManager.supervisorManager.getTelemetry(),
+      });
+      return;
+    }
+
+    // Verifikasi Kode Akses Juri Utama atau 20 Pengawas Resmi
     if (pathname === '/api/judge/verify') {
       const key = parsedUrl.searchParams.get('key') ?? '';
-      sendJson(res, 200, { valid: roomManager.verifyJudgeKey(key) });
+      const identity = roomManager.verifyJudgeIdentity(key);
+      sendJson(res, 200, {
+        valid: identity.valid,
+        role: identity.role,
+        seat: identity.seatId
+          ? {
+              seatId: identity.seatId,
+              label: identity.label,
+              assignedTableIndex: identity.assignedTableIndex,
+              assignedRoomCode: identity.assignedRoomCode,
+            }
+          : null,
+      });
+      return;
+    }
+
+    // ================= API 20 PENGAWAS RESMI & KONTROL LOMBA =================
+    if (pathname === '/api/supervisors' && method === 'GET') {
+      const rawKey = extractAuthKey(req, {}, parsedUrl);
+      const identity = roomManager.verifyJudgeIdentity(rawKey);
+      if (!identity.valid || !identity.role) {
+        sendJson(res, 401, {
+          error: 'Kode Akses Ketua Juri atau Pengawas Resmi diperlukan.',
+        });
+        return;
+      }
+      sendJson(res, 200, {
+        overview: roomManager.supervisorManager.getOverview(
+          identity.role,
+          identity.seatId
+        ),
+      });
+      return;
+    }
+
+    if (pathname === '/api/supervisors/export.csv' && method === 'GET') {
+      if (!requireMasterJudgeAuth(req, {}, parsedUrl)) {
+        sendJson(res, 401, {
+          error: 'Hanya Ketua Juri (Master Key) yang dapat mengekspor seluruh 20 kode pengawas.',
+        });
+        return;
+      }
+      const addr = server.address();
+      const activePort = addr && typeof addr === 'object' ? addr.port : port;
+      const lanIps = getLanIpAddresses();
+      const originParam = parsedUrl.searchParams.get('origin')?.trim();
+      const baseOrigin =
+        originParam ||
+        (lanIps.length > 0
+          ? `http://${lanIps[0]}:${activePort}`
+          : `http://localhost:${activePort}`);
+      const csv = roomManager.supervisorManager.exportCsv(baseOrigin);
+      res.writeHead(200, {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="stocklab-20-pengawas-resmi.csv"',
+      });
+      res.end(csv);
+      return;
+    }
+
+    if (pathname === '/api/supervisors/auto-assign' && method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        if (!requireMasterJudgeAuth(req, body, parsedUrl)) {
+          sendJson(res, 401, {
+            error: 'Hanya Ketua Juri (Master Key) yang dapat membagi otomatis 20 pengawas.',
+          });
+          return;
+        }
+        const tCode = String(body.tournamentCode ?? '').trim().toUpperCase();
+        const tournament = tCode
+          ? tournamentManager.getTournament(tCode, { includeJudgeData: true })
+          : (() => {
+              const all = tournamentManager.listTournaments();
+              return all.length > 0
+                ? tournamentManager.getTournament(all[0].code, { includeJudgeData: true })
+                : null;
+            })();
+        if (!tournament) {
+          sendJson(res, 404, {
+            error: 'Belum ada turnamen aktif untuk dibagi ke 20 pengawas.',
+          });
+          return;
+        }
+        const roundIdx =
+          typeof body.roundIndex === 'number' ? body.roundIndex : undefined;
+        const result = roomManager.supervisorManager.autoAssignFromTournament(
+          tournament,
+          roundIdx
+        );
+        sendJson(res, 200, {
+          ...result,
+          tournamentCode: tournament.code,
+          overview: roomManager.supervisorManager.getOverview('head_judge', null),
+        });
+      } catch (err) {
+        sendJson(res, 400, {
+          error: err instanceof Error ? err.message : 'Gagal membagi tugas pengawas.',
+        });
+      }
+      return;
+    }
+
+    if (pathname === '/api/supervisors/incidents' && method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const rawKey = extractAuthKey(req, body, parsedUrl);
+        const identity = roomManager.verifyJudgeIdentity(rawKey);
+        if (!identity.valid || !identity.role) {
+          sendJson(res, 401, {
+            error: 'Kode Akses Pengawas / Ketua Juri tidak valid.',
+          });
+          return;
+        }
+        const incident = roomManager.supervisorManager.createIncident({
+          seatId: identity.seatId,
+          reporterLabel: identity.label ?? 'Panitia',
+          roomCode:
+            typeof body.roomCode === 'string'
+              ? body.roomCode
+              : identity.assignedRoomCode,
+          tableIndex:
+            typeof body.tableIndex === 'number'
+              ? body.tableIndex
+              : identity.assignedTableIndex,
+          severity:
+            body.severity === 'urgent' ||
+            body.severity === 'warning' ||
+            body.severity === 'info'
+              ? body.severity
+              : 'warning',
+          message: String(body.message ?? ''),
+        });
+        sendJson(res, 201, { incident });
+      } catch (err) {
+        sendJson(res, 400, {
+          error: err instanceof Error ? err.message : 'Gagal membuat laporan insiden.',
+        });
+      }
+      return;
+    }
+
+    const incResolveMatch = pathname.match(
+      /^\/api\/supervisors\/incidents\/([A-Za-z0-9_-]+)\/resolve$/
+    );
+    if (incResolveMatch && method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const rawKey = extractAuthKey(req, body, parsedUrl);
+        const identity = roomManager.verifyJudgeIdentity(rawKey);
+        if (!identity.valid || !identity.role) {
+          sendJson(res, 401, { error: 'Kode Akses Pengawas / Ketua Juri tidak valid.' });
+          return;
+        }
+        const incident = roomManager.supervisorManager.resolveIncident(
+          incResolveMatch[1],
+          identity.label ?? 'Ketua Juri'
+        );
+        sendJson(res, 200, { incident });
+      } catch (err) {
+        sendJson(res, 400, {
+          error: err instanceof Error ? err.message : 'Gagal menandai insiden selesai.',
+        });
+      }
+      return;
+    }
+
+    const supSeatMatch = pathname.match(/^\/api\/supervisors\/([A-Za-z0-9]+)$/);
+    if (supSeatMatch && method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        if (!requireMasterJudgeAuth(req, body, parsedUrl)) {
+          sendJson(res, 401, {
+            error: 'Hanya Ketua Juri (Master Key) yang dapat mengubah kursi pengawas.',
+          });
+          return;
+        }
+        const seat = roomManager.supervisorManager.updateSeat(supSeatMatch[1], {
+          label: typeof body.label === 'string' ? body.label : undefined,
+          assignedTableIndex:
+            typeof body.assignedTableIndex === 'number'
+              ? body.assignedTableIndex
+              : undefined,
+          assignedTableLabel:
+            body.assignedTableLabel !== undefined
+              ? (body.assignedTableLabel as string | null)
+              : undefined,
+          assignedRoomCode:
+            body.assignedRoomCode !== undefined
+              ? (body.assignedRoomCode as string | null)
+              : undefined,
+          rotateCode: Boolean(body.rotateCode),
+        });
+        sendJson(res, 200, { seat });
+      } catch (err) {
+        sendJson(res, 400, {
+          error: err instanceof Error ? err.message : 'Gagal memperbarui kursi pengawas.',
+        });
+      }
       return;
     }
 
@@ -168,7 +394,7 @@ export function createStocklabServer(
     if (pathname === '/api/tournaments' && method === 'POST') {
       try {
         const body = await readJsonBody(req);
-        if (!requireJudgeAuth(req, body)) {
+        if (!requireJudgeAuth(req, body, parsedUrl)) {
           sendJson(res, 401, {
             error: 'Kode Akses Juri / Panitia diperlukan untuk membuat turnamen.',
           });
@@ -188,7 +414,7 @@ export function createStocklabServer(
 
     const tDetailMatch = pathname.match(/^\/api\/tournaments\/([A-Za-z0-9]+)$/);
     if (tDetailMatch && method === 'GET') {
-      const includeJudgeData = requireJudgeAuth(req);
+      const includeJudgeData = requireJudgeAuth(req, {}, parsedUrl);
       const tournament = tournamentManager.getTournament(tDetailMatch[1], {
         includeJudgeData,
       });
@@ -203,7 +429,7 @@ export function createStocklabServer(
     if (tDetailMatch && method === 'DELETE') {
       try {
         const body = await readJsonBody(req);
-        if (!requireJudgeAuth(req, body)) {
+        if (!requireJudgeAuth(req, body, parsedUrl)) {
           sendJson(res, 401, { error: 'Kode Akses Juri / Panitia tidak valid.' });
           return;
         }
@@ -223,7 +449,7 @@ export function createStocklabServer(
     if (tRoundActionMatch && method === 'POST') {
       try {
         const body = await readJsonBody(req);
-        if (!requireJudgeAuth(req, body)) {
+        if (!requireJudgeAuth(req, body, parsedUrl)) {
           sendJson(res, 401, { error: 'Kode Akses Juri / Panitia diperlukan.' });
           return;
         }
@@ -231,6 +457,8 @@ export function createStocklabServer(
         const roundIdx = Number(rawRoundIdx);
         if (action === 'spawn-rooms') {
           const tournament = tournamentManager.spawnRoomsForRound(tCode, roundIdx);
+          // Otomatis tugaskan P01..P20 ke Meja 1..N pada babak yang baru dibuka
+          roomManager.supervisorManager.autoAssignFromTournament(tournament, roundIdx);
           sendJson(res, 200, { tournament });
         } else if (action === 'start-all') {
           const result = tournamentManager.startAllReadyTablesInRound(tCode, roundIdx);
@@ -253,7 +481,7 @@ export function createStocklabServer(
     if (tTableActionMatch && method === 'POST') {
       try {
         const body = await readJsonBody(req);
-        if (!requireJudgeAuth(req, body)) {
+        if (!requireJudgeAuth(req, body, parsedUrl)) {
           sendJson(res, 401, { error: 'Kode Akses Juri / Panitia diperlukan.' });
           return;
         }
@@ -284,7 +512,7 @@ export function createStocklabServer(
       return;
     }
 
-    // Rute khusus Penonton / Juri / Turnamen
+    // Rute khusus Penonton / Juri / Turnamen / 20 Pengawas / Studio Broadcast Zoom & YouTube
     let relPath: string;
     if (pathname === '/') {
       relPath = 'index.html';
@@ -292,6 +520,10 @@ export function createStocklabServer(
       relPath = 'spectator.html';
     } else if (pathname === '/turnamen' || pathname === '/tournament') {
       relPath = 'tournament.html';
+    } else if (pathname === '/pengawas' || pathname === '/supervisors') {
+      relPath = 'supervisors.html';
+    } else if (pathname === '/broadcast' || pathname === '/live') {
+      relPath = 'broadcast.html';
     } else {
       relPath = pathname.replace(/^\/+/, '');
     }
@@ -333,6 +565,7 @@ export function createStocklabServer(
     wss,
     roomManager,
     tournamentManager,
+    supervisorManager: roomManager.supervisorManager,
     judgeKey: roomManager.judgeKey,
     close,
   };
@@ -350,29 +583,29 @@ if (isMain) {
 
   server.listen(port, host, () => {
     const lanIps = getLanIpAddresses();
+    const primaryLan = lanIps[0] ? `http://${lanIps[0]}:${port}` : `http://localhost:${port}`;
     console.log('');
     console.log('==============================================================');
-    console.log('  STOCKLAB BY MONEY LAB — LOCAL MULTIPLAYER & JURI SERVER');
+    console.log('  STOCKLAB — SERVER PERLOMBAAN LOKAL (50-100 PEMAIN)');
     console.log('==============================================================');
-    console.log(`  Pemain (Laptop)   : http://localhost:${port}`);
+    console.log(`  Pemain (Laptop)     : http://localhost:${port}`);
     if (lanIps.length > 0) {
       for (const ip of lanIps) {
-        console.log(`  Pemain (Wi-Fi)    : http://${ip}:${port}`);
+        console.log(`  Pemain (Wi-Fi/LAN)  : http://${ip}:${port}`);
       }
     } else {
-      console.log('  Pemain (Wi-Fi)    : (tidak terdeteksi IPv4 non-loopback)');
+      console.log('  Pemain (Wi-Fi/LAN)  : (tidak terdeteksi IPv4 non-loopback)');
     }
     console.log('--------------------------------------------------------------');
-    console.log(`  PENONTON / LAYAR  : http://localhost:${port}/spectator`);
-    if (lanIps.length > 0) {
-      console.log(`  PENONTON (Wi-Fi)  : http://${lanIps[0]}:${port}/spectator`);
-    }
-    console.log(`  JURI LOMBA (1x)   : http://localhost:${port}/juri?key=${judgeKey}`);
-    console.log(`  MODE TURNAMEN     : http://localhost:${port}/turnamen?key=${judgeKey}`);
-    console.log(`  Kode Akses Juri   : ${judgeKey}  (rahasia · khusus sisi server)`);
+    console.log(`  PENONTON / LAYAR    : ${primaryLan}/spectator`);
+    console.log(`  BROADCAST ZOOM/YT   : ${primaryLan}/broadcast`);
+    console.log(`  MODE TURNAMEN       : ${primaryLan}/turnamen?key=${judgeKey}`);
+    console.log(`  20 PENGAWAS RESMI   : ${primaryLan}/pengawas?key=${judgeKey}`);
+    console.log(`  JURI LOMBA (MASTER) : ${primaryLan}/juri?key=${judgeKey}`);
+    console.log(`  Master Key Panitia  : ${judgeKey}  (rahasia · khusus sisi server)`);
     console.log('--------------------------------------------------------------');
-    console.log('  Tips: Set JUDGE_KEY=RAHASIA sebelum npm start jika ingin');
-    console.log('  menggunakan kode juri tetap selama acara lomba.');
+    console.log('  Tips: Set JUDGE_KEY=LOMBA2026 sebelum npm start agar Master');
+    console.log('  Key & seluruh 20 kode Pengawas (P01-P20) tetap konsisten.');
     console.log('==============================================================');
     console.log('');
   });

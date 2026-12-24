@@ -125,7 +125,9 @@ function connectWebSocket() {
         specState.activeMode = msg.mode;
         showToast(
           msg.mode === 'judge'
-            ? `Masuk sebagai Juri Lomba di room ${msg.roomCode}`
+            ? msg.supervisorSeat
+              ? `Masuk sebagai ${msg.supervisorSeat.label} (${msg.supervisorSeat.seatId}) di room ${msg.roomCode}`
+              : `Masuk sebagai Juri Lomba di room ${msg.roomCode}`
             : `Menonton room ${msg.roomCode} (Mode Penonton Publik)`,
           'success'
         );

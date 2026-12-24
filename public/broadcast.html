@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Stocklab — Studio Broadcast Zoom &amp; YouTube Live (OBS Ready)</title>
+  <meta
+    name="description"
+    content="Layar siaran 16:9 bebas bocoran koin rahasia khusus untuk OBS Studio, Zoom, dan YouTube Live perlombaan Stocklab 50-100 pemain."
+  />
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230F5C46'/%3E%3Ctext x='32' y='42' text-anchor='middle' font-family='sans-serif' font-weight='700' font-size='28' fill='%23F6E7C1'%3ESL%3C/text%3E%3C/svg%3E"
+  />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body class="bc-body bc-theme-studio">
+  <div id="broadcast-app" class="bc-shell">
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <!-- Director Control Bar (Sembunyikan dengan tombol H atau ?hud=0 saat masuk OBS/Zoom) -->
+    <div id="bc-director-bar" class="bc-director-bar" role="toolbar" aria-label="Kontrol Sutradara Broadcast"></div>
+
+    <!-- Main 16:9 Broadcast Stage -->
+    <main id="bc-stage" class="bc-stage"></main>
+
+    <!-- Bottom Live Broadcast Ticker -->
+    <footer id="bc-ticker" class="bc-ticker"></footer>
+  </div>
+
+  <script type="module" src="/js/broadcast.js"></script>
+</body>
+</html>

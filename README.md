@@ -58,17 +58,20 @@ stocklab/
 │   │   ├── engine.ts             # Game engine utama Stocklab & filter privasi per pemain
 │   │   ├── bot.ts                # Bot AI untuk testing solo / campuran
 │   │   ├── roomManager.ts        # Manajemen room, timer fase, reconnect token, broadcast state
-│   │   ├── tournamentManager.ts  # Bracket maker multi-meja & sinkronisasi room live
+│   │   ├── supervisorManager.ts  # Registry 20 Sisi Pengawas Resmi (P01-P20), kode unik, & insiden
+│   │   ├── tournamentManager.ts  # Bracket maker multi-meja (hingga 100 pemain) & sinkronisasi live
 │   │   ├── ws.ts                 # Server WebSocket RFC 6455 (zero-dependency)
-│   │   └── server.ts             # HTTP static server + API LAN/Turnamen + WebSocket upgrade
+│   │   └── server.ts             # HTTP static server + API LAN/Turnamen/Pengawas + WebSocket upgrade
 │   └── tests/
 │       ├── engine.test.ts        # Unit test seluruh aturan, 10 kartu Ungu, & Reksadana
-│       └── server.test.ts        # Integration test WebSocket, Timer, Juri, & Turnamen
+│       └── server.test.ts        # Integration test WebSocket, Timer, 20 Pengawas, Broadcast, & 100 Pemain
 ├── public/
 │   ├── index.html                # Halaman utama pemain & Host
 │   ├── spectator.html            # Halaman Penonton Publik & Juri Lomba (/spectator, /juri)
 │   ├── tournament.html           # Halaman Mode Turnamen, Full Table Dashboard & Bracket (/turnamen)
-│   ├── styles.css                # Desain papan bursa, 3D card flip, Crash/Split FX, & dashboard
+│   ├── supervisors.html          # Pusat Komando 20 Sisi Pengawas Resmi & Telemetri LAN (/pengawas)
+│   ├── broadcast.html            # Studio Broadcast 16:9 untuk OBS, Zoom & YouTube Live (/broadcast)
+│   ├── styles.css                # Desain papan bursa, 3D card flip, Crash/Split FX, dashboard & studio
 │   ├── assets/
 │   │   ├── cards/                # Ilustrasi WebP 5 Kartu Aksi, 4 Kartu Ekonomi, & belakang kartu
 │   │   └── icons/                # Ikon SVG 4 Sektor, Reksadana, Koin, Crash, Split, Piala, Suara
@@ -82,12 +85,15 @@ stocklab/
 │       ├── judgeView.js          # Konsol Host/Juri & Spectator broadcast bersama
 │       ├── lobby.js              # UI Lobby, preset timer, salin link LAN, dan Modal Panduan
 │       ├── spectator.js          # Logika Penonton Publik & Juri Lomba
+│       ├── supervisors.js        # Logika Pusat Komando & Konsol 20 Sisi Pengawas Resmi (P01-P20)
+│       ├── broadcast.js          # Logika Studio Broadcast Zoom/YouTube (3 Scene + OBS Overlay)
 │       ├── tournament.js         # Logika Mode Turnamen, WebSocket live sync, & Bracket Maker
 │       ├── tournamentDashboard.js# Renderer Full Table Dashboard & panel Live Leaderboard
 │       ├── timerUi.js            # Countdown tersinkron server, urgency bar, & kunci baca Ekonomi
 │       └── utils.js              # Helper warna, label, toast, clipboard
 └── docs/
-    └── ONLINE_MULTIPLAYER_GUIDE.md  # Panduan porting dari lokal ke online multiplayer
+    ├── TOURNAMENT_NETWORK_BLUEPRINT.md  # Blueprint Jaringan Lokal 50-100 Pemain, 20 Pengawas & Zoom/YT
+    └── ONLINE_MULTIPLAYER_GUIDE.md      # Panduan porting dari lokal ke online multiplayer
 ```
 
 ---

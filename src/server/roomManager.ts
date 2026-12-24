@@ -5,6 +5,8 @@ import type {
   AssetId,
   GamePhase,
   GameState,
+  JudgeAuthIdentity,
+  NetworkTelemetrySummary,
   PublicPhaseTimer,
   RoomListItem,
   SellOrderPayload,
@@ -43,6 +45,7 @@ import {
   runBotPickOrderCard,
   runBotSell,
 } from './bot.ts';
+import { SupervisorManager } from './supervisorManager.ts';
 import type { WsClient } from './ws.ts';
 
 interface ClientSession {
@@ -51,11 +54,15 @@ interface ClientSession {
   playerId: string | null;
   isHostOnly: boolean;
   spectatorMode: SpectatorMode | null;
+  supervisorSeatId: string | null;
+  supervisorLabel: string | null;
+  isBroadcastFeed: boolean;
 }
 
 interface SpectatorEntry {
   client: WsClient;
   mode: SpectatorMode;
+  supervisorSeatId: string | null;
 }
 
 interface HostOnlyAccount {
@@ -91,6 +98,7 @@ interface RoomRecord {
 
 export interface RoomManagerOptions {
   timerScale?: number;
+  supervisorSeats?: number;
 }
 
 export interface TournamentRoomPlayerSnapshot {
@@ -141,6 +149,7 @@ export class RoomManager {
   private cleanupTimer: NodeJS.Timeout;
   private readonly timerScale: number;
   public readonly judgeKey: string;
+  public readonly supervisorManager: SupervisorManager;
 
   constructor(judgeKey?: string, options?: RoomManagerOptions) {
     this.judgeKey =
@@ -148,6 +157,14 @@ export class RoomManager {
       crypto.randomBytes(3).toString('hex').toUpperCase();
     this.timerScale =
       options?.timerScale && options.timerScale > 0 ? options.timerScale : 1;
+    this.supervisorManager = new SupervisorManager(
+      this.judgeKey,
+      options?.supervisorSeats
+    );
+    this.supervisorManager.attachTelemetrySource({
+      getTelemetrySnapshot: (online, total, unresolved) =>
+        this.buildTelemetrySnapshot(online, total, unresolved),
+    });
 
     // Bersihkan room kosong yang idle lebih dari 2 jam
     this.cleanupTimer = setInterval(() => {
@@ -358,12 +375,77 @@ export class RoomManager {
     };
   }
 
-  public verifyJudgeKey(candidate: string): boolean {
+  public verifyMasterJudgeKey(candidate: string): boolean {
     const clean = candidate.trim().toUpperCase();
     const expectedBuf = Buffer.from(this.judgeKey, 'utf8');
     const actualBuf = Buffer.from(clean, 'utf8');
     if (expectedBuf.length !== actualBuf.length) return false;
     return crypto.timingSafeEqual(expectedBuf, actualBuf);
+  }
+
+  public verifyJudgeIdentity(candidate: string): JudgeAuthIdentity {
+    if (this.verifyMasterJudgeKey(candidate)) {
+      return {
+        valid: true,
+        role: 'head_judge',
+        seatId: null,
+        label: 'Ketua Juri / Panitia Pusat',
+        assignedTableIndex: null,
+        assignedRoomCode: null,
+      };
+    }
+    return this.supervisorManager.verifyKey(candidate);
+  }
+
+  public verifyJudgeKey(candidate: string): boolean {
+    return this.verifyJudgeIdentity(candidate).valid;
+  }
+
+  public buildTelemetrySnapshot(
+    supervisorsOnline: number,
+    supervisorsTotal: number,
+    unresolvedIncidents: number
+  ): NetworkTelemetrySummary {
+    let playingRooms = 0;
+    let connectedPlayers = 0;
+    let totalRosterPlayers = 0;
+    let publicSpectators = 0;
+    let judgeSessions = 0;
+
+    for (const room of this.rooms.values()) {
+      if (room.state.phase !== 'lobby' && room.state.phase !== 'game_over') {
+        playingRooms++;
+      }
+      totalRosterPlayers += room.state.players.length;
+      for (const p of room.state.players) {
+        if (!p.isBot && p.connected) connectedPlayers++;
+      }
+      for (const spec of room.spectators.values()) {
+        if (spec.mode === 'judge') judgeSessions++;
+        else publicSpectators++;
+      }
+    }
+
+    let broadcastFeeds = 0;
+    for (const sess of this.sessions.values()) {
+      if (sess.isBroadcastFeed) broadcastFeeds++;
+    }
+
+    return {
+      totalWsClients: this.sessions.size,
+      activeRooms: this.rooms.size,
+      playingRooms,
+      connectedPlayers,
+      totalRosterPlayers,
+      publicSpectators,
+      judgeSessions,
+      supervisorsOnline,
+      supervisorsTotal,
+      broadcastFeeds,
+      unresolvedIncidents,
+      uptimeSec: Math.floor(process.uptime()),
+      memoryRssMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
+    };
   }
 
   public getRoomSummary(roomCode: string): {
@@ -407,6 +489,9 @@ export class RoomManager {
       playerId: null,
       isHostOnly: false,
       spectatorMode: null,
+      supervisorSeatId: null,
+      supervisorLabel: null,
+      isBroadcastFeed: false,
     };
     this.sessions.set(client.id, session);
 
@@ -416,6 +501,7 @@ export class RoomManager {
 
     client.onClose(() => {
       this.handleDisconnect(session);
+      this.supervisorManager.unregisterClient(client.id);
       for (const listener of this.clientDisconnectListeners) {
         try {
           listener(client);
@@ -424,6 +510,7 @@ export class RoomManager {
         }
       }
       this.sessions.delete(client.id);
+      this.supervisorManager.broadcastOverview();
     });
   }
 
@@ -610,6 +697,29 @@ export class RoomManager {
         case 'leave_room':
           this.handleLeaveRoom(session);
           break;
+        case 'watch_supervisors': {
+          const id = this.verifyJudgeIdentity(String(payload.judgeKey ?? ''));
+          if (!id.valid || !id.role) {
+            throw new Error('Kode Akses Juri atau Pengawas tidak valid.');
+          }
+          if (id.role === 'supervisor' && id.seatId) {
+            session.supervisorSeatId = id.seatId;
+            session.supervisorLabel = id.label;
+          }
+          this.supervisorManager.addWatcher(session.client, id.role, id.seatId);
+          break;
+        }
+        case 'unwatch_supervisors':
+          this.supervisorManager.removeWatcher(session.client.id);
+          break;
+        case 'register_broadcast':
+          session.isBroadcastFeed = true;
+          session.client.sendJson({
+            type: 'broadcast_registered',
+            telemetry: this.supervisorManager.getTelemetry(),
+          });
+          this.supervisorManager.broadcastOverview();
+          break;
         default: {
           const customHandler =
             typeof type === 'string' ? this.customMessageHandlers.get(type) : undefined;
@@ -642,38 +752,57 @@ export class RoomManager {
     }
 
     let mode: SpectatorMode = 'public';
+    let supervisorSeatId: string | null = null;
+    let supervisorLabel: string | null = null;
     const trimmedKey = rawJudgeKey.trim();
     if (trimmedKey.length > 0) {
-      if (!this.verifyJudgeKey(trimmedKey)) {
+      const identity = this.verifyJudgeIdentity(trimmedKey);
+      if (!identity.valid) {
         throw new Error(
-          'Kode Akses Juri tidak valid. Periksa Kode Akses Juri pada terminal server.'
+          'Kode Akses Juri tidak valid. Periksa Master Key Panitia atau kode Pengawas Resmi (P01–P20).'
         );
       }
       mode = 'judge';
+      supervisorSeatId = identity.seatId;
+      supervisorLabel = identity.label;
     }
 
     this.detachFromCurrentRoom(session, true);
 
-    room.spectators.set(session.client.id, { client: session.client, mode });
+    room.spectators.set(session.client.id, {
+      client: session.client,
+      mode,
+      supervisorSeatId,
+    });
     room.lastActivityAt = Date.now();
     session.roomCode = code;
     session.playerId = null;
     session.isHostOnly = false;
     session.spectatorMode = mode;
+    session.supervisorSeatId = supervisorSeatId;
+    session.supervisorLabel = supervisorLabel;
+
+    if (supervisorSeatId) {
+      this.supervisorManager.registerSeatConnection(supervisorSeatId, session.client, code);
+    }
 
     session.client.sendJson({
       type: 'spectator_joined',
       roomCode: code,
       mode,
+      supervisorSeat: supervisorSeatId
+        ? { seatId: supervisorSeatId, label: supervisorLabel }
+        : null,
     });
     this.broadcastRoomState(room);
+    this.supervisorManager.broadcastOverview();
   }
 
   private handleJudgeAdvanceEconomy(session: ClientSession): void {
     const isAuthorizedJudge =
       session.spectatorMode === 'judge' || session.isHostOnly;
     if (!isAuthorizedJudge || !session.roomCode) {
-      throw new Error('Hanya Juri terverifikasi yang dapat menjalankan kontrol ini.');
+      throw new Error('Hanya Juri terverifikasi (atau Pengawas Resmi) yang dapat menjalankan kontrol ini.');
     }
     const room = this.rooms.get(session.roomCode);
     if (!room) {
@@ -681,6 +810,14 @@ export class RoomManager {
     }
     this.assertEconomyReadLockPassed(room);
     forceEconomyContinueByJudge(room.state);
+    if (session.supervisorSeatId) {
+      pushLog(
+        room.state,
+        `Fase Ekonomi dilanjutkan oleh ${session.supervisorLabel ?? session.supervisorSeatId}.`,
+        'special'
+      );
+      this.supervisorManager.recordSupervisorAction(session.supervisorSeatId);
+    }
     room.lastActivityAt = Date.now();
     this.afterGameStateChanged(room);
   }
@@ -699,13 +836,17 @@ export class RoomManager {
       session.playerId !== null &&
       session.playerId === room.state.hostId;
     if (!isJudgeSpec && !isRoomHost) {
-      throw new Error('Hanya Host atau Juri terverifikasi yang dapat menjeda/melanjutkan timer.');
+      throw new Error('Hanya Host atau Juri / Pengawas terverifikasi yang dapat menjeda/melanjutkan timer.');
     }
     if (!room.state.timerConfig.enabled || !room.phaseTimer) {
       throw new Error('Tidak ada timer aktif pada fase saat ini.');
     }
 
-    const actorLabel = isJudgeSpec ? 'Juri' : `Host (${room.state.hostName})`;
+    const actorLabel = isJudgeSpec
+      ? session.supervisorLabel
+        ? `${session.supervisorLabel} (${session.supervisorSeatId ?? 'Juri'})`
+        : 'Juri'
+      : `Host (${room.state.hostName})`;
     const now = Date.now();
 
     if (pause) {
@@ -731,6 +872,7 @@ export class RoomManager {
       room.phaseTimer.actionUnlockedAt = null;
       room.lastActivityAt = now;
       pushLog(room.state, `⏸ Timer dijeda oleh ${actorLabel}.`, 'special');
+      this.supervisorManager.recordSupervisorAction(session.supervisorSeatId);
       this.broadcastRoomState(room);
     } else {
       if (!room.phaseTimer.paused) return;
@@ -745,6 +887,7 @@ export class RoomManager {
       }, rem);
       room.lastActivityAt = now;
       pushLog(room.state, `▶ Timer dilanjutkan oleh ${actorLabel}.`, 'special');
+      this.supervisorManager.recordSupervisorAction(session.supervisorSeatId);
       this.broadcastRoomState(room);
       this.scheduleBots(room);
     }
@@ -1019,6 +1162,13 @@ export class RoomManager {
       if (removedSpec && broadcastIfSpectatorChanged) {
         this.broadcastRoomState(oldRoom);
       }
+    }
+    if (session.supervisorSeatId) {
+      this.supervisorManager.updateSeatWatchingRoom(
+        session.supervisorSeatId,
+        session.client.id,
+        null
+      );
     }
     session.roomCode = null;
     session.playerId = null;

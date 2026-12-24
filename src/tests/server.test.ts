@@ -1079,5 +1079,189 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
       await app.close();
     }
   });
+
+  it('supports 100-player tournament (20 tables), 20 official supervisor seats (P01-P20), incident reporting, and 1 public-safe Zoom/YouTube broadcast feed', async () => {
+    const app = createStocklabServer(0, 'LOMBA100');
+    await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', () => resolve()));
+    const address = app.server.address();
+    assert.ok(address && typeof address === 'object');
+    const port = address.port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const wsUrl = `ws://127.0.0.1:${port}/ws`;
+
+    const supervisorClients: TestWsClient[] = [];
+    const broadcastWs = new TestWsClient(wsUrl);
+    await broadcastWs.waitOpen();
+
+    try {
+      // 1. Cek halaman /pengawas, /broadcast, dan /api/telemetry HTTP 200
+      const [pengawasPage, broadcastPage, supJs, bcJs] = await Promise.all([
+        fetch(`${baseUrl}/pengawas`),
+        fetch(`${baseUrl}/broadcast`),
+        fetch(`${baseUrl}/js/supervisors.js`),
+        fetch(`${baseUrl}/js/broadcast.js`),
+      ]);
+      assert.equal(pengawasPage.status, 200);
+      assert.equal(broadcastPage.status, 200);
+      assert.equal(supJs.status, 200);
+      assert.equal(bcJs.status, 200);
+
+      // 2. Buat Turnamen 100 peserta (otomatis 20 meja x 5 pemain) & buka seluruh 20 room
+      const participants = Array.from({ length: 100 }, (_, i) => `Peserta_${i + 1}`);
+      const createRes = await fetch(`${baseUrl}/api/tournaments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-judge-key': 'LOMBA100' },
+        body: JSON.stringify({
+          name: 'Olimpiade Stocklab 100 Pemain',
+          participants,
+          preferredTableSize: 5,
+          finalTableSize: 5,
+          shuffleParticipants: false,
+          timerConfig: { preset: 'off', enabled: false },
+        }),
+      });
+      assert.equal(createRes.status, 201);
+      const created = (await createRes.json()) as {
+        tournament: { code: string; rounds: Array<{ tables: Array<{ id: string; tableNumber: number }> }> };
+      };
+      const tCode = created.tournament.code;
+      assert.equal(created.tournament.rounds[0].tables.length, 20);
+
+      const spawnRes = await fetch(`${baseUrl}/api/tournaments/${tCode}/rounds/0/spawn-rooms`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-judge-key': 'LOMBA100' },
+        body: '{}',
+      });
+      assert.equal(spawnRes.status, 200);
+
+      // 3. Verifikasi 20 Sisi Pengawas Resmi (P01-P20) otomatis terpetakan ke Meja 1..20 dengan kode unik
+      const supRes = await fetch(`${baseUrl}/api/supervisors`, {
+        headers: { 'x-judge-key': 'LOMBA100' },
+      });
+      assert.equal(supRes.status, 200);
+      const supData = (await supRes.json()) as {
+        overview: {
+          role: string;
+          totalSeats: number;
+          seats: Array<{
+            seatId: string;
+            accessCode: string | null;
+            assignedRoomCode: string | null;
+            assignedTableIndex: number;
+            assignedTableLabel: string | null;
+          }>;
+        };
+      };
+      assert.equal(supData.overview.role, 'head_judge');
+      assert.equal(supData.overview.totalSeats, 20);
+      const uniqueCodes = new Set(supData.overview.seats.map((s) => s.accessCode));
+      assert.equal(uniqueCodes.size, 20, 'Seluruh 20 pengawas harus memiliki kode akses unik');
+      for (let i = 0; i < 20; i++) {
+        const seat = supData.overview.seats[i];
+        assert.equal(seat.seatId, `P${String(i + 1).padStart(2, '0')}`);
+        assert.equal(seat.assignedTableIndex, i + 1);
+        assert.ok(
+          seat.assignedTableLabel?.includes(`Meja ${i + 1}`) && !seat.assignedTableLabel.includes('undefined'),
+          `Label meja ${seat.seatId} harus memuat Meja ${i + 1}, dapat: ${seat.assignedTableLabel}`
+        );
+        assert.ok(seat.assignedRoomCode, `Kursi ${seat.seatId} harus otomatis terpetakan ke room Meja ${i + 1}`);
+      }
+
+      // 4. Verifikasi isolasi kode: Pengawas P01 hanya melihat kodenya sendiri (tidak melihat kode P02-P20), dan tidak bisa export CSV master
+      const p01 = supData.overview.seats[0];
+      const p01Code = p01.accessCode!;
+      const p01OverviewRes = await fetch(`${baseUrl}/api/supervisors`, {
+        headers: { 'x-judge-key': p01Code },
+      });
+      assert.equal(p01OverviewRes.status, 200);
+      const p01Overview = (await p01OverviewRes.json()) as {
+        overview: { role: string; viewerSeatId: string; seats: Array<{ seatId: string; accessCode: string | null }> };
+      };
+      assert.equal(p01Overview.overview.role, 'supervisor');
+      assert.equal(p01Overview.overview.viewerSeatId, 'P01');
+      assert.equal(p01Overview.overview.seats[0].accessCode, p01Code);
+      assert.equal(p01Overview.overview.seats[1].accessCode, null, 'Pengawas P01 tidak boleh melihat kode akses P02');
+
+      const p01CsvForbidden = await fetch(`${baseUrl}/api/supervisors/export.csv?key=${encodeURIComponent(p01Code)}`);
+      assert.equal(p01CsvForbidden.status, 401);
+      const masterCsv = await fetch(`${baseUrl}/api/supervisors/export.csv?key=LOMBA100`);
+      assert.equal(masterCsv.status, 200);
+      const csvText = await masterCsv.text();
+      assert.ok(csvText.includes('P01') && csvText.includes('P20'), 'CSV harus memuat seluruh 20 kursi pengawas');
+
+      // 5. Hubungkan SEMUA 20 Pengawas Resmi secara serentak via WebSocket ke room masing-masing!
+      for (const seat of supData.overview.seats) {
+        const ws = new TestWsClient(wsUrl);
+        await ws.waitOpen();
+        supervisorClients.push(ws);
+        ws.send('watch_room', {
+          roomCode: seat.assignedRoomCode,
+          judgeKey: seat.accessCode,
+        });
+        const joined = await ws.nextMessage((m) => m.type === 'spectator_joined');
+        assert.equal(joined.mode, 'judge');
+        assert.equal((joined.supervisorSeat as { seatId: string }).seatId, seat.seatId);
+      }
+
+      // 6. Isi & mulai Meja 1 agar aktif bermain + hubungkan 1 feed Broadcast Zoom/YouTube (strictly public!)
+      await fetch(`${baseUrl}/api/tournaments/${tCode}/tables/r0_t1/fill-bots`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-judge-key': 'LOMBA100' },
+        body: '{}',
+      });
+      await fetch(`${baseUrl}/api/tournaments/${tCode}/tables/r0_t1/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-judge-key': 'LOMBA100' },
+        body: '{}',
+      });
+
+      broadcastWs.send('register_broadcast', {});
+      await broadcastWs.nextMessage((m) => m.type === 'broadcast_registered');
+      broadcastWs.send('watch_tournament', { tournamentCode: tCode });
+      const bcTourUpdate = (await broadcastWs.nextMessage((m) => m.type === 'tournament_update'))
+        .tournament as {
+        isJudgeView: boolean;
+        rounds: Array<{ tables: Array<{ id: string; livePlayers: Array<{ coins: number | null }> }> }>;
+      };
+      assert.equal(bcTourUpdate.isJudgeView, false);
+      const bcTable1 = bcTourUpdate.rounds[0].tables.find((t) => t.id === 'r0_t1')!;
+      for (const lp of bcTable1.livePlayers) {
+        assert.equal(lp.coins, null, 'Feed Broadcast Zoom/YouTube tidak boleh pernah membocorkan koin pemain');
+      }
+
+      // 7. Pengawas P01 mengirim laporan insiden & cek telemetri jaringan lokal (20/20 pengawas online + 1 broadcast!)
+      const incRes = await fetch(`${baseUrl}/api/supervisors/incidents`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-judge-key': p01Code },
+        body: JSON.stringify({
+          severity: 'urgent',
+          message: 'HP peserta Meja 1 terputus, butuh jeda 30 detik.',
+        }),
+      });
+      assert.equal(incRes.status, 201);
+
+      const telRes = await fetch(`${baseUrl}/api/telemetry`);
+      assert.equal(telRes.status, 200);
+      const tel = ((await telRes.json()) as {
+        telemetry: {
+          activeRooms: number;
+          supervisorsOnline: number;
+          supervisorsTotal: number;
+          broadcastFeeds: number;
+          unresolvedIncidents: number;
+        };
+      }).telemetry;
+      assert.equal(tel.activeRooms, 20);
+      assert.equal(tel.supervisorsTotal, 20);
+      assert.equal(tel.supervisorsOnline, 20);
+      assert.equal(tel.broadcastFeeds, 1);
+      assert.equal(tel.unresolvedIncidents, 1);
+    } finally {
+      for (const ws of supervisorClients) ws.close();
+      broadcastWs.close();
+      await app.close();
+    }
+  });
 });
+
 

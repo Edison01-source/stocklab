@@ -616,3 +616,75 @@ export interface TournamentListItem {
   championName: string | null;
   updatedAt: number;
 }
+
+export type JudgeAuthRole = 'head_judge' | 'supervisor';
+
+export interface JudgeAuthIdentity {
+  valid: boolean;
+  role: JudgeAuthRole | null;
+  seatId: string | null;
+  label: string | null;
+  assignedTableIndex: number | null;
+  assignedRoomCode: string | null;
+}
+
+export interface SupervisorSeatView {
+  seatId: string;
+  seatNumber: number;
+  label: string;
+  /** Hanya terisi untuk Head Judge (Master Key) atau pemilik kursi itu sendiri. */
+  accessCode: string | null;
+  assignedTableIndex: number;
+  assignedRoomCode: string | null;
+  assignedTableLabel: string | null;
+  tournamentCode: string | null;
+  online: boolean;
+  connectedSockets: number;
+  watchingRoomCode: string | null;
+  lastSeenAt: number | null;
+  actionsCount: number;
+}
+
+export type IncidentSeverity = 'info' | 'warning' | 'urgent';
+
+export interface SupervisorIncident {
+  id: string;
+  seatId: string;
+  reporterLabel: string;
+  roomCode: string | null;
+  tableIndex: number | null;
+  severity: IncidentSeverity;
+  message: string;
+  createdAt: number;
+  resolved: boolean;
+  resolvedAt: number | null;
+  resolvedBy: string | null;
+}
+
+export interface NetworkTelemetrySummary {
+  totalWsClients: number;
+  activeRooms: number;
+  playingRooms: number;
+  connectedPlayers: number;
+  totalRosterPlayers: number;
+  publicSpectators: number;
+  judgeSessions: number;
+  supervisorsOnline: number;
+  supervisorsTotal: number;
+  broadcastFeeds: number;
+  unresolvedIncidents: number;
+  uptimeSec: number;
+  memoryRssMb: number;
+}
+
+export interface SupervisorOverviewPayload {
+  role: JudgeAuthRole;
+  viewerSeatId: string | null;
+  totalSeats: number;
+  onlineCount: number;
+  seats: SupervisorSeatView[];
+  incidents: SupervisorIncident[];
+  telemetry: NetworkTelemetrySummary;
+  updatedAt: number;
+}
+
