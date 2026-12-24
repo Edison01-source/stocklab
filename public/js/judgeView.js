@@ -10,6 +10,10 @@ import {
   TROPHY_ICON_URL,
   getSectorIconImg,
 } from './fx.js';
+import {
+  bindGameOverLogBarEvents,
+  renderGameOverLogBarHtml,
+} from './logExport.js';
 import { isSoundMuted } from './sfx.js';
 import { getLiveTimerValues, renderTimerPillHtml } from './timerUi.js';
 import {
@@ -757,6 +761,8 @@ export function renderBroadcastStage(container, state, metadata, options, handle
           </table>
         </div>
 
+        ${renderGameOverLogBarHtml(state)}
+
         <div class="gameover-actions">
           ${
             isRoomHost && handlers.onRestartLobby
@@ -772,6 +778,7 @@ export function renderBroadcastStage(container, state, metadata, options, handle
       </div>
     `;
 
+    bindGameOverLogBarEvents(container, state, handlers);
     container
       .querySelector('#btn-final-export-csv')
       ?.addEventListener('click', () => exportAuditCsv(state));

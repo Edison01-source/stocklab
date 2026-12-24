@@ -3,12 +3,14 @@ import { ASSET_IDS, DEBT_REPAYMENT, SECTOR_CONFIGS } from '../shared/constants.t
 import type {
   ActionPlayPayload,
   AssetId,
+  CompletedMatchLogArchive,
   GamePhase,
   GameState,
   JudgeAuthIdentity,
   NetworkTelemetrySummary,
   PublicPhaseTimer,
   RoomListItem,
+  SectorId,
   SellOrderPayload,
   SpectatorMode,
   TimerConfig,
@@ -167,7 +169,9 @@ export interface TournamentRoomSnapshot {
 const BOT_NAMES = ['Bot Ardi', 'Bot Citra', 'Bot Dimas', 'Bot Nadia', 'Bot Reza'];
 
 export class RoomManager {
+  private static readonly MAX_ARCHIVED_MATCHES = 100;
   private rooms = new Map<string, RoomRecord>();
+  private completedArchives = new Map<string, CompletedMatchLogArchive>();
   private sessions = new Map<string, ClientSession>(); // client.id -> session
   private roomChangeListeners: Array<(roomCode: string) => void> = [];
   private customMessageHandlers = new Map<
@@ -206,6 +210,7 @@ export class RoomManager {
           room.spectators.size === 0 &&
           now - room.lastActivityAt > 2 * 60 * 60 * 1000
         ) {
+          this.archiveMatchIfFinished(room);
           if (room.botTimer) clearTimeout(room.botTimer);
           this.clearRoomPhaseTimer(room);
           this.rooms.delete(code);
@@ -493,6 +498,127 @@ export class RoomManager {
     };
   }
 
+  private buildMatchLogArchive(
+    state: GameState,
+    finishedAt = Date.now()
+  ): CompletedMatchLogArchive {
+    const finalPrices = {} as Record<SectorId, number>;
+    for (const s of state.sectorOrder) {
+      finalPrices[s] = getAssetPrice(state, s);
+    }
+    const reksadanaLinked: [SectorId, SectorId] = [
+      state.sectorOrder[1],
+      state.sectorOrder[2],
+    ];
+    return {
+      roomCode: state.roomCode,
+      hostName: state.hostName,
+      finishedAt,
+      week: state.week,
+      maxWeeks: state.maxWeeks,
+      phase: state.phase,
+      sectorOrder: [...state.sectorOrder],
+      finalPrices,
+      reksadanaPrice: getAssetPrice(state, 'reksadana'),
+      reksadanaLinked,
+      finalStandings: state.finalStandings.map((row) => ({
+        ...row,
+        sharesBreakdown: row.sharesBreakdown.map((b) => ({ ...b })),
+      })),
+      logs: [...state.logs].reverse().map((entry) => ({ ...entry })),
+    };
+  }
+
+  private archiveMatchIfFinished(room: RoomRecord): void {
+    if (room.state.phase !== 'game_over') return;
+    const code = room.state.roomCode.toUpperCase();
+    const existing = this.completedArchives.get(code);
+    const latestLogId = room.state.logs[0]?.id ?? null;
+    const archivedLatestId =
+      existing && existing.logs.length > 0
+        ? existing.logs[existing.logs.length - 1]?.id ?? null
+        : null;
+    if (
+      existing &&
+      existing.logs.length === room.state.logs.length &&
+      archivedLatestId === latestLogId &&
+      existing.finalStandings.length === room.state.finalStandings.length
+    ) {
+      return;
+    }
+
+    const archive = this.buildMatchLogArchive(room.state, Date.now());
+    // Hapus lalu set ulang agar urutan LRU Map tetap segar
+    this.completedArchives.delete(code);
+    this.completedArchives.set(code, archive);
+
+    while (this.completedArchives.size > RoomManager.MAX_ARCHIVED_MATCHES) {
+      const oldestKey = this.completedArchives.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.completedArchives.delete(oldestKey);
+      } else {
+        break;
+      }
+    }
+  }
+
+  public getMatchLogArchive(
+    roomCode: string,
+    options?: { allowInProgress?: boolean }
+  ):
+    | { status: 'ok'; archive: CompletedMatchLogArchive }
+    | { status: 'in_progress'; message: string }
+    | { status: 'not_found'; message: string } {
+    const code = roomCode.trim().toUpperCase();
+    if (!code) {
+      return { status: 'not_found', message: 'Kode room tidak valid.' };
+    }
+
+    const room = this.rooms.get(code);
+    if (room) {
+      if (room.state.phase === 'game_over') {
+        this.archiveMatchIfFinished(room);
+        const archived = this.completedArchives.get(code);
+        return {
+          status: 'ok',
+          archive: archived ?? this.buildMatchLogArchive(room.state),
+        };
+      }
+      if (options?.allowInProgress) {
+        return {
+          status: 'ok',
+          archive: this.buildMatchLogArchive(room.state),
+        };
+      }
+      if (room.state.phase === 'lobby') {
+        const prevArchive = this.completedArchives.get(code);
+        if (prevArchive) {
+          return { status: 'ok', archive: prevArchive };
+        }
+        return {
+          status: 'in_progress',
+          message:
+            'Permainan di room ini belum selesai. Catatan bursa lengkap dapat diakses setelah permainan berakhir.',
+        };
+      }
+      return {
+        status: 'in_progress',
+        message:
+          'Permainan masih berlangsung. Catatan bursa lengkap baru dapat diakses/diunduh setelah permainan selesai.',
+      };
+    }
+
+    const archived = this.completedArchives.get(code);
+    if (archived) {
+      return { status: 'ok', archive: archived };
+    }
+
+    return {
+      status: 'not_found',
+      message: `Arsip catatan bursa untuk room ${code} tidak ditemukan.`,
+    };
+  }
+
   public listRooms(): RoomListItem[] {
     const list: RoomListItem[] = [];
     for (const room of this.rooms.values()) {
@@ -728,6 +854,7 @@ export class RoomManager {
         }
         case 'restart_lobby':
           this.withHostRoom(session, (room) => {
+            this.archiveMatchIfFinished(room);
             if (room.botTimer) {
               clearTimeout(room.botTimer);
               room.botTimer = null;
@@ -1174,6 +1301,7 @@ export class RoomManager {
   }
 
   private closeRoomRecord(code: string, room: RoomRecord): void {
+    this.archiveMatchIfFinished(room);
     if (room.botTimer) clearTimeout(room.botTimer);
     this.clearRoomPhaseTimer(room);
     for (const spec of room.spectators.values()) {
@@ -1524,6 +1652,7 @@ export class RoomManager {
   }
 
   private afterGameStateChanged(room: RoomRecord): void {
+    this.archiveMatchIfFinished(room);
     this.syncPhaseTimer(room);
     this.broadcastRoomState(room);
     this.scheduleBots(room);

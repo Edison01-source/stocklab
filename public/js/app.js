@@ -28,6 +28,7 @@ import {
   triggerPendingCardFlipElements,
 } from './fx.js';
 import { renderLobbyView, renderRulesModal } from './lobby.js';
+import { renderFullLogModal } from './logExport.js';
 import {
   initAudioUnlock,
   playCardFlip,
@@ -64,6 +65,7 @@ const uiDraft = {
   hideCoins: false,
   lastPhaseWeekKey: '',
   activeRulesTab: 'flow',
+  logModalState: { weekFilter: 'all', search: '', newestFirst: false },
   openCardId: null,
   cardModalState: {},
 };
@@ -258,6 +260,14 @@ function closeRulesModal() {
   els.rulesModalBackdrop.classList.add('hidden');
 }
 
+function openFullLogModal() {
+  if (!currentState) return;
+  els.rulesModalBackdrop.classList.remove('hidden');
+  renderFullLogModal(els.rulesModalContent, currentState, uiDraft.logModalState, {
+    onClose: closeRulesModal,
+  });
+}
+
 function openActionModal(card) {
   playCardFlip();
   uiDraft.openCardId = card.id;
@@ -401,6 +411,7 @@ function renderAll() {
         onAdvanceEconomy: () => sendWs('confirm_economy', { forceByHost: true }),
         onRestartLobby: () => sendWs('restart_lobby'),
         onLeaveRoom: leaveCurrentRoom,
+        onOpenFullLogs: openFullLogModal,
       }
     );
 
@@ -422,7 +433,7 @@ function renderAll() {
       }
     );
     renderPlayersPanel(els.playersPanel, sidebarState);
-    renderLogPanel(els.logPanel, sidebarState);
+    renderLogPanel(els.logPanel, sidebarState, { onOpenFullLogs: openFullLogModal });
     refreshTimerDom();
     return;
   }
@@ -483,6 +494,7 @@ function renderAll() {
     },
     onRestartLobby: () => sendWs('restart_lobby'),
     onLeaveRoom: leaveCurrentRoom,
+    onOpenFullLogs: openFullLogModal,
   };
 
   renderSixSeatTabletopFrame(
@@ -509,7 +521,7 @@ function renderAll() {
   renderPhaseStage(els.phaseStage, currentState, metadata, uiDraft, stageAndSeatHandlers);
 
   renderPlayersPanel(els.playersPanel, currentState);
-  renderLogPanel(els.logPanel, currentState);
+  renderLogPanel(els.logPanel, currentState, { onOpenFullLogs: openFullLogModal });
 
   if (uiDraft.openCardId) {
     renderOpenActionModal();

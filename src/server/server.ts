@@ -9,6 +9,7 @@ import {
   SECTOR_CONFIGS,
   TIMER_PRESET_META,
 } from '../shared/constants.ts';
+import { formatMatchLogsCsv, formatMatchLogsTxt } from './logExport.ts';
 import { RoomManager, type RoomManagerOptions } from './roomManager.ts';
 import {
   TournamentManager,
@@ -244,6 +245,66 @@ export function createStocklabServer(
     return rawKey.length > 0 && roomManager.verifyMasterJudgeKey(rawKey);
   };
 
+  const handleRoomLogsRequest = (
+    res: http.ServerResponse,
+    parsedUrl: URL,
+    roomCode: string,
+    allowInProgress: boolean
+  ): void => {
+    const result = roomManager.getMatchLogArchive(roomCode, { allowInProgress });
+    if (result.status === 'not_found') {
+      sendJson(res, 404, { error: result.message });
+      return;
+    }
+    if (result.status === 'in_progress') {
+      sendJson(res, 403, { error: result.message });
+      return;
+    }
+
+    const { archive } = result;
+    const format = (parsedUrl.searchParams.get('format') ?? 'json').trim().toLowerCase();
+    const forceDownload =
+      parsedUrl.searchParams.get('download') === '1' ||
+      parsedUrl.searchParams.get('download') === 'true';
+    const safeCode = archive.roomCode.replace(/[^A-Za-z0-9_-]/g, '');
+
+    if (format === 'txt') {
+      const headers: Record<string, string> = {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'no-store',
+      };
+      if (forceDownload) {
+        headers['Content-Disposition'] = `attachment; filename="stocklab-catatan-bursa-${safeCode}.txt"`;
+      }
+      res.writeHead(200, headers);
+      res.end(formatMatchLogsTxt(archive));
+      return;
+    }
+
+    if (format === 'csv') {
+      const headers: Record<string, string> = {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Cache-Control': 'no-store',
+      };
+      if (forceDownload) {
+        headers['Content-Disposition'] = `attachment; filename="stocklab-catatan-bursa-${safeCode}.csv"`;
+      }
+      res.writeHead(200, headers);
+      res.end(formatMatchLogsCsv(archive));
+      return;
+    }
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    };
+    if (forceDownload) {
+      headers['Content-Disposition'] = `attachment; filename="stocklab-catatan-bursa-${safeCode}.json"`;
+    }
+    res.writeHead(200, headers);
+    res.end(JSON.stringify(archive, null, 2));
+  };
+
   // ============================================================================
   // 1. PORT PUBLIK — KHUSUS PEMAIN & PENONTON PUBLIK (DEFAULT PORT 3000)
   //    Memblokir total seluruh rute & API Pengawas, Juri, Turnamen & Broadcast.
@@ -317,6 +378,12 @@ export function createStocklabServer(
 
     if (pathname === '/api/rooms') {
       sendJson(res, 200, { rooms: roomManager.listRooms() });
+      return;
+    }
+
+    const roomLogsMatch = pathname.match(/^\/api\/rooms\/([A-Za-z0-9]+)\/logs$/);
+    if (roomLogsMatch) {
+      handleRoomLogsRequest(res, parsedUrl, roomLogsMatch[1], false);
       return;
     }
 
@@ -633,6 +700,13 @@ export function createStocklabServer(
 
     if (pathname === '/api/rooms') {
       sendJson(res, 200, { rooms: roomManager.listRooms() });
+      return;
+    }
+
+    const adminRoomLogsMatch = pathname.match(/^\/api\/rooms\/([A-Za-z0-9]+)\/logs$/);
+    if (adminRoomLogsMatch && method === 'GET') {
+      const allowInProgress = requireJudgeAuth(req, {}, parsedUrl);
+      handleRoomLogsRequest(res, parsedUrl, adminRoomLogsMatch[1], allowInProgress);
       return;
     }
 

@@ -448,8 +448,25 @@ export interface PublicGameState {
     peekedEconomy: PeekedEconomyItem[] | null;
   } | null;
   logs: GameLogEntry[];
+  totalLogCount: number;
   finalStandings: FinalStanding[];
   spectatorCount?: number;
+}
+
+export interface CompletedMatchLogArchive {
+  roomCode: string;
+  hostName: string;
+  finishedAt: number;
+  week: number;
+  maxWeeks: number;
+  phase: GamePhase;
+  sectorOrder: SectorId[];
+  finalPrices: Record<SectorId, number>;
+  reksadanaPrice: number;
+  reksadanaLinked: [SectorId, SectorId];
+  finalStandings: FinalStanding[];
+  /** Urutan kronologis dari awal permainan sampai akhir permainan */
+  logs: GameLogEntry[];
 }
 
 export type SpectatorMode = 'public' | 'judge';

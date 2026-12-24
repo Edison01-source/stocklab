@@ -22,6 +22,7 @@ import {
   handleSellTimeout,
   pickOrderCard,
   playActionTurn,
+  pushLog,
   startGame,
   submitBid,
   submitSellOrder,
@@ -1085,3 +1086,30 @@ describe('Sequential Economy Step Trace & Personal Impact Indicators', () => {
     assert.equal(r1TmbChange.delta, 1);
   });
 });
+
+describe('Full Market Log Preservation & Post-Game Delivery', () => {
+  it('retains more than 250 logs (up to 1500), slices to 45 mid-game, and delivers all logs on game_over', () => {
+    const { state, p1 } = makeStarted3PlayerGame(77);
+    const initialCount = state.logs.length;
+
+    // Tambahkan 300 entri log (melampaui batas lama 250)
+    for (let i = 1; i <= 300; i++) {
+      pushLog(state, `Catatan uji #${i}`, i % 2 === 0 ? 'good' : 'neutral');
+    }
+
+    assert.equal(state.logs.length, initialCount + 300);
+
+    // Selama permainan berjalan, client menerima 45 terbaru tetapi tahu totalLogCount penuh
+    const midView = getPublicGameStateForPlayer(state, p1);
+    assert.equal(midView.logs.length, 45);
+    assert.equal(midView.totalLogCount, initialCount + 300);
+
+    // Saat permainan selesai (game_over), client menerima SELURUH catatan tanpa terpotong
+    state.phase = 'game_over';
+    const endView = getPublicGameStateForPlayer(state, p1);
+    assert.equal(endView.logs.length, initialCount + 300);
+    assert.equal(endView.totalLogCount, initialCount + 300);
+    assert.equal(endView.logs[0].text, 'Catatan uji #300');
+  });
+});
+

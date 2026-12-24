@@ -19,6 +19,7 @@ import {
   triggerPendingCardFlipElements,
 } from './fx.js';
 import { renderRulesModal } from './lobby.js';
+import { renderFullLogModal } from './logExport.js';
 import { initAudioUnlock, toggleSoundMuted } from './sfx.js';
 import { renderSixSeatTabletopFrame } from './tabletop.js';
 import {
@@ -49,6 +50,7 @@ const specState = {
   projectorShield: false,
   rooms: [],
   activeRulesTab: 'flow',
+  logModalState: { weekFilter: 'all', search: '', newestFirst: false },
 };
 
 const els = {
@@ -376,6 +378,14 @@ function openRulesModal() {
   );
 }
 
+function openFullLogModal() {
+  if (!currentState) return;
+  els.rulesBackdrop.classList.remove('hidden');
+  renderFullLogModal(els.rulesContent, currentState, specState.logModalState, {
+    onClose: () => els.rulesBackdrop.classList.add('hidden'),
+  });
+}
+
 function renderAll() {
   if (!currentState) {
     syncTimerSnapshot(null);
@@ -435,6 +445,7 @@ function renderAll() {
       onEcoSkip: () => skipEconomyPlaybackToEnd(() => currentState, renderAll),
       onAdvanceEconomy: () => sendWs('judge_advance_economy'),
       onLeaveRoom: () => sendWs('stop_watching'),
+      onOpenFullLogs: openFullLogModal,
     }
   );
 
@@ -458,7 +469,7 @@ function renderAll() {
   );
 
   renderPlayersPanel(els.players, sidebarState);
-  renderLogPanel(els.logs, sidebarState);
+  renderLogPanel(els.logs, sidebarState, { onOpenFullLogs: openFullLogModal });
   refreshTimerDom();
 }
 

@@ -5,6 +5,7 @@ import {
   getRecentSectorVisualState,
   getSectorIconImg,
 } from './fx.js';
+import { downloadFullMarketLog } from './logExport.js';
 import { isSoundMuted } from './sfx.js';
 import { ECONOMY_CARD_BACK_URL, renderCoinStackHtml } from './tabletopFx.js';
 import { renderTimerPillHtml } from './timerUi.js';
@@ -514,14 +515,34 @@ export function renderPlayersPanel(container, state) {
   `;
 }
 
-export function renderLogPanel(container, state) {
+export function renderLogPanel(container, state, handlers = {}) {
+  const logs = state.logs ?? [];
+  const totalCount = Math.max(logs.length, state.totalLogCount ?? 0);
+  const canOpenFull = state.phase === 'game_over' || Boolean(state.isJudgeView);
+
   container.innerHTML = `
-    <div class="panel-title-row">
-      <h3>Catatan Bursa</h3>
-      <span class="muted-text" style="font-size:0.78rem;">Terbaru di atas</span>
+    <div class="panel-title-row log-panel-head">
+      <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+        <h3>Catatan Bursa</h3>
+        <span class="tag">${totalCount} entri</span>
+      </div>
+      <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+        ${
+          canOpenFull
+            ? `
+            <button id="btn-panel-open-full-logs" class="btn btn-primary btn-xs" type="button">
+              Lihat Lengkap
+            </button>
+            <button id="btn-panel-download-txt" class="btn btn-secondary btn-xs" type="button">
+              Unduh .TXT
+            </button>
+          `
+            : `<span class="muted-text" style="font-size:0.78rem;">Terbaru di atas</span>`
+        }
+      </div>
     </div>
     <div class="log-list">
-      ${state.logs
+      ${logs
         .map(
           (entry) => `
           <div class="log-entry tone-${esc(entry.tone)}">
@@ -533,4 +554,13 @@ export function renderLogPanel(container, state) {
         .join('')}
     </div>
   `;
+
+  if (canOpenFull) {
+    container
+      .querySelector('#btn-panel-open-full-logs')
+      ?.addEventListener('click', () => handlers.onOpenFullLogs?.());
+    container
+      .querySelector('#btn-panel-download-txt')
+      ?.addEventListener('click', () => downloadFullMarketLog(state, 'txt'));
+  }
 }

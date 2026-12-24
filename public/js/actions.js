@@ -8,6 +8,10 @@ import {
   TROPHY_ICON_URL,
   getSectorIconImg,
 } from './fx.js';
+import {
+  bindGameOverLogBarEvents,
+  renderGameOverLogBarHtml,
+} from './logExport.js';
 import { COIN_VECTOR_URLS, ECONOMY_CARD_BACK_URL } from './tabletopFx.js';
 import { getLiveTimerValues, renderModalTimerBadgeHtml } from './timerUi.js';
 import {
@@ -96,6 +100,7 @@ export function renderPhaseStage(container, state, metadata, uiDraft, handlers) 
 
   if (state.phase === 'game_over') {
     container.innerHTML = renderGameOverHtml(state);
+    bindGameOverLogBarEvents(container, state, handlers);
     container.querySelector('#btn-restart-lobby')?.addEventListener('click', handlers.onRestartLobby);
     container.querySelector('#btn-gameover-leave')?.addEventListener('click', handlers.onLeaveRoom);
   }
@@ -1907,6 +1912,8 @@ function renderGameOverHtml(state) {
           </tbody>
         </table>
       </div>
+
+      ${renderGameOverLogBarHtml(state)}
 
       <div class="gameover-actions">
         ${

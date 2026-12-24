@@ -1605,6 +1605,219 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
       await app.close();
     }
   });
+
+  it('exposes complete Catatan Bursa after game_over via WS and HTTP TXT/CSV/JSON download archive, while blocking public access mid-game', async () => {
+    const app = createStocklabServer(0, 'LOG999');
+    await Promise.all([
+      new Promise<void>((resolve) => app.publicServer.listen(0, '127.0.0.1', resolve)),
+      new Promise<void>((resolve) => app.adminServer.listen(0, '127.0.0.1', resolve)),
+    ]);
+    const publicPort = (app.publicServer.address() as AddressInfo).port;
+    const adminPort = (app.adminServer.address() as AddressInfo).port;
+    const pubBase = `http://127.0.0.1:${publicPort}`;
+    const admBase = `http://127.0.0.1:${adminPort}`;
+    const pubWsUrl = `ws://127.0.0.1:${publicPort}/ws`;
+
+    const c1 = new TestWsClient(pubWsUrl);
+    const c2 = new TestWsClient(pubWsUrl);
+    const c3 = new TestWsClient(pubWsUrl);
+
+    type LogTestState = {
+      roomCode: string;
+      phase: string;
+      week: number;
+      maxWeeks: number;
+      activePlayerId: string | null;
+      marketCards: Array<{ id: string; action: string }>;
+      logs: Array<{ id: string; week: number; phase: string; text: string }>;
+      totalLogCount: number;
+      finalStandings: Array<{ rank: number; playerName: string; finalScore: number }>;
+    };
+
+    try {
+      // Pastikan modul frontend logExport.js tersedia di port publik
+      const logJsRes = await fetch(`${pubBase}/js/logExport.js`);
+      assert.equal(logJsRes.status, 200);
+      assert.match(logJsRes.headers.get('content-type') ?? '', /application\/javascript/);
+
+      await Promise.all([c1.waitOpen(), c2.waitOpen(), c3.waitOpen()]);
+
+      c1.send('create_room', { playerName: 'Alif' });
+      const created = await c1.nextMessage((m) => m.type === 'session_joined');
+      const roomCode = String(created.roomCode);
+      const p1Id = String(created.playerId);
+
+      // Matikan timer agar 6 minggu dapat dimainkan seketika
+      c1.send('update_timer_config', { preset: 'off', enabled: false });
+
+      c2.send('join_room', { roomCode, playerName: 'Bima' });
+      const joined2 = await c2.nextMessage((m) => m.type === 'session_joined');
+      const p2Id = String(joined2.playerId);
+
+      c3.send('join_room', { roomCode, playerName: 'Cika' });
+      const joined3 = await c3.nextMessage((m) => m.type === 'session_joined');
+      const p3Id = String(joined3.playerId);
+
+      const byId = new Map<string, TestWsClient>([
+        [p1Id, c1],
+        [p2Id, c2],
+        [p3Id, c3],
+      ]);
+
+      c1.send('start_game');
+      await c1.nextMessage(
+        (m) => m.type === 'state_update' && (m.state as LogTestState).phase === 'order_draw'
+      );
+
+      // Selama permainan berlangsung: Public port wajib menolak akses /api/rooms/:code/logs (403)
+      const midPubRes = await fetch(`${pubBase}/api/rooms/${roomCode}/logs`);
+      assert.equal(midPubRes.status, 403);
+
+      // Sedangkan Admin port dengan Kode Juri sah dapat mengakses log live (200)
+      const midJudgeRes = await fetch(`${admBase}/api/rooms/${roomCode}/logs?key=LOG999`);
+      assert.equal(midJudgeRes.status, 200);
+
+      // Selesaikan pilih kartu urutan awal
+      c1.send('pick_order_card', { slotIndex: 0 });
+      c2.send('pick_order_card', { slotIndex: 1 });
+      c3.send('pick_order_card', { slotIndex: 2 });
+
+      let st = (
+        await c1.nextMessage(
+          (m) => m.type === 'state_update' && (m.state as LogTestState).phase === 'bidding'
+        )
+      ).state as LogTestState;
+
+      // Mainkan penuh 6 minggu sampai game_over
+      for (let week = 1; week <= 6; week++) {
+        assert.equal(st.phase, 'bidding');
+        c1.send('submit_bid', { amount: 1 });
+        c2.send('submit_bid', { amount: 1 });
+        c3.send('submit_bid', { amount: 1 });
+
+        st = (
+          await c1.nextMessage(
+            (m) => m.type === 'state_update' && (m.state as LogTestState).phase === 'action'
+          )
+        ).state as LogTestState;
+
+        while (st.phase === 'action') {
+          const actor = byId.get(st.activePlayerId ?? '');
+          assert.ok(actor);
+          const prevCount = st.marketCards.length;
+          const card = st.marketCards.find((c) => c.action !== 'trading_fee') ?? st.marketCards[0];
+          actor.send('play_action', { cardId: card.id, mode: 'keep' });
+          st = (
+            await c1.nextMessage(
+              (m) =>
+                m.type === 'state_update' &&
+                ((m.state as LogTestState).phase !== 'action' ||
+                  (m.state as LogTestState).marketCards.length !== prevCount)
+            )
+          ).state as LogTestState;
+        }
+
+        assert.equal(st.phase, 'sell');
+        c1.send('submit_sell', { orders: {} });
+        c2.send('submit_sell', { orders: {} });
+        c3.send('submit_sell', { orders: {} });
+
+        st = (
+          await c1.nextMessage(
+            (m) => m.type === 'state_update' && (m.state as LogTestState).phase === 'economy'
+          )
+        ).state as LogTestState;
+
+        c1.send('confirm_economy', { forceByHost: true });
+        const expectedNext = week === 6 ? 'game_over' : 'bidding';
+        st = (
+          await c1.nextMessage(
+            (m) => m.type === 'state_update' && (m.state as LogTestState).phase === expectedNext
+          )
+        ).state as LogTestState;
+      }
+
+      assert.equal(st.phase, 'game_over');
+      // Permainan 6 minggu pasti menghasilkan jauh lebih dari 45 entri log, dan SEMUANYA dikirim saat game_over
+      assert.ok(
+        st.logs.length > 45,
+        `Expected >45 complete log entries on game_over, got ${st.logs.length}`
+      );
+      assert.equal(st.logs.length, st.totalLogCount);
+
+      // Verifikasi HTTP GET JSON di port publik (200) + kronologis dari awal ke akhir
+      const jsonRes = await fetch(`${pubBase}/api/rooms/${roomCode}/logs?format=json`);
+      assert.equal(jsonRes.status, 200);
+      const archiveJson = (await jsonRes.json()) as {
+        roomCode: string;
+        phase: string;
+        finalStandings: Array<{ rank: number; playerName: string }>;
+        logs: Array<{ week: number; phase: string; text: string }>;
+      };
+      assert.equal(archiveJson.roomCode, roomCode);
+      assert.equal(archiveJson.phase, 'game_over');
+      assert.equal(archiveJson.finalStandings.length, 3);
+      assert.equal(archiveJson.logs.length, st.totalLogCount);
+      // Entri pertama kronologis harus dari awal permainan (week 0 / lobby-order), entri terakhir dari game_over
+      assert.ok(archiveJson.logs[0].week <= 1);
+      assert.equal(archiveJson.logs[archiveJson.logs.length - 1].phase, 'game_over');
+
+      // Verifikasi unduh TXT dengan header Content-Disposition attachment
+      const txtRes = await fetch(`${pubBase}/api/rooms/${roomCode}/logs?format=txt&download=1`);
+      assert.equal(txtRes.status, 200);
+      assert.match(txtRes.headers.get('content-type') ?? '', /text\/plain/);
+      assert.match(
+        txtRes.headers.get('content-disposition') ?? '',
+        new RegExp(`attachment; filename="stocklab-catatan-bursa-${roomCode}\\.txt"`)
+      );
+      const txtBody = await txtRes.text();
+      assert.ok(txtBody.includes('STOCKLAB BY MONEY LAB — CATATAN BURSA LENGKAP'));
+      assert.ok(txtBody.includes('--- KLASEMEN AKHIR ---'));
+      assert.ok(txtBody.includes('#001 '));
+
+      // Verifikasi unduh CSV dengan UTF-8 BOM (cek byte mentah karena Response.text() otomatis mengupas BOM)
+      const csvRes = await fetch(`${pubBase}/api/rooms/${roomCode}/logs?format=csv&download=1`);
+      assert.equal(csvRes.status, 200);
+      assert.match(csvRes.headers.get('content-type') ?? '', /text\/csv/);
+      assert.match(
+        csvRes.headers.get('content-disposition') ?? '',
+        new RegExp(`attachment; filename="stocklab-catatan-bursa-${roomCode}\\.csv"`)
+      );
+      const csvRaw = Buffer.from(await csvRes.arrayBuffer());
+      assert.deepEqual(
+        [csvRaw[0], csvRaw[1], csvRaw[2]],
+        [0xef, 0xbb, 0xbf],
+        'CSV wajib diawali UTF-8 BOM agar terbuka rapi di Excel'
+      );
+      const csvBody = csvRaw.subarray(3).toString('utf8');
+      assert.ok(csvBody.startsWith('No,Waktu,ISO_Timestamp,Minggu,Fase,Tipe,Catatan'));
+
+      // Semua pemain keluar -> room ditutup, namun arsip catatan bursa TETAP bisa diakses & diunduh!
+      c1.send('leave_room');
+      c2.send('leave_room');
+      c3.send('leave_room');
+      await new Promise((r) => setTimeout(r, 80));
+
+      const summaryAfterLeave = (await (await fetch(`${pubBase}/api/rooms/${roomCode}`)).json()) as {
+        exists: boolean;
+      };
+      assert.equal(summaryAfterLeave.exists, false, 'Room sudah ditutup setelah semua pemain keluar');
+
+      const archivedAfterClose = await fetch(`${pubBase}/api/rooms/${roomCode}/logs?format=txt`);
+      assert.equal(archivedAfterClose.status, 200, 'Arsip log tetap bisa diunduh setelah room ditutup');
+      const archivedTxt = await archivedAfterClose.text();
+      assert.ok(archivedTxt.includes(`Kode Room     : ${roomCode}`));
+
+      // Kode room acak yang tidak pernah ada tetap 404
+      const notFoundRes = await fetch(`${pubBase}/api/rooms/ZZZZ/logs`);
+      assert.equal(notFoundRes.status, 404);
+    } finally {
+      c1.close();
+      c2.close();
+      c3.close();
+      await app.close();
+    }
+  });
 });
 
 

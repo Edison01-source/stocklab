@@ -138,8 +138,8 @@ export function pushLog(
     text,
     tone,
   });
-  if (state.logs.length > 250) {
-    state.logs.length = 250;
+  if (state.logs.length > 1500) {
+    state.logs.length = 1500;
   }
 }
 
@@ -2566,7 +2566,8 @@ export function getPublicGameStateForPlayer(
             : null,
         }
       : null,
-    logs: state.logs.slice(0, 45),
+    logs: state.phase === 'game_over' ? [...state.logs] : state.logs.slice(0, 45),
+    totalLogCount: state.logs.length,
     finalStandings: state.finalStandings,
     spectatorCount: 0,
   };
