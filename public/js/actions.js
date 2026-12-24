@@ -1424,11 +1424,16 @@ export function renderEconomySequentialBodyHtml(state, options = {}) {
 
           const orderPill = isSwapParticipant && !isSwapped
             ? `<span class="eco-order-badge is-live">⇄ TUKAR</span>`
+            : isSwapParticipant && activeSwap && isSwapped
+            ? `<span class="eco-order-badge is-live">✓ DITUKAR</span>`
             : isActiveCard
             ? `<span class="eco-order-badge is-live">▶ #${slot.executionOrder ?? activeStep?.stepNumber ?? ''}</span>`
             : slot.executionOrder && isSwapped
             ? `<span class="eco-order-badge">#${slot.executionOrder}</span>`
             : '';
+
+          const currentPriceForSlot =
+            activeStep?.sectorPricesAfter?.[slot.sector] ?? slot.priceBefore;
 
           return `
             <div
@@ -1485,7 +1490,11 @@ export function renderEconomySequentialBodyHtml(state, options = {}) {
                     <div class="eco-price-delta">
                       ${
                         !isSwapped && isSwapParticipant
-                          ? `Menukar posisi dengan ${esc(ASSET_NAMES[slot.sector === 'tambang' ? activeSwap.fromSector : 'tambang'])}...`
+                          ? `⇄ Menukar posisi dengan ${esc(ASSET_NAMES[slot.sector === 'tambang' ? activeSwap.fromSector : 'tambang'])}...`
+                          : !isExecuted && !playback.isComplete
+                          ? isSwapParticipant && activeSwap
+                            ? `✓ Ditukar · Belum dijalankan (Harga: ${currentPriceForSlot})`
+                            : `Menunggu giliran (Harga: ${currentPriceForSlot})`
                           : `Harga: ${slot.priceBefore} → ${slot.priceAfter}`
                       }
                       ${

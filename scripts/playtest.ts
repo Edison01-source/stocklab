@@ -645,6 +645,23 @@ function runSingleGame(seed: number, stats: PlaytestStats): void {
         }
         if (slot.swappedFromSector) {
           stats.worldOilSwaps++;
+          if (!hasRestruk) {
+            const stSteps = summary.steps ?? [];
+            const first = stSteps[0];
+            if (!first?.swapInfo || first.affectedSectors.length !== 0 || first.playerImpacts.length !== 0) {
+              throw new Error(
+                `[seed=${seed} w${week}] BUG: Effect ran before World Oil Regulation swap completed!`
+              );
+            }
+            const hasResesi = summary.slots.some(
+              (s) => s.finalCard.type === 'resesi' || s.copiedFromSector && stSteps.some((st) => st.cardTitle.includes('Resesi'))
+            );
+            if (!hasResesi && stSteps[1]?.sector !== 'tambang') {
+              throw new Error(
+                `[seed=${seed} w${week}] BUG: Card ${stSteps[1]?.cardTitle} (${stSteps[1]?.sector}) ran before World Oil Regulation (+1 Tambang)!`
+              );
+            }
+          }
         }
       }
     }

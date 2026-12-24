@@ -19,8 +19,8 @@ import {
 import { ASSET_NAMES } from './utils.js';
 
 const STEP_INTERVAL_MS = 1300;
-const SWAP_STEP_INTERVAL_MS = 1950;
-const SWAP_REVEAL_PAUSE_MS = 520;
+const SWAP_STEP_INTERVAL_MS = 2200;
+const SWAP_REVEAL_PAUSE_MS = 650;
 
 const playback = {
   key: '',
@@ -390,6 +390,7 @@ export function getEconomyBoardOverride(state) {
     cardTitle: step.cardTitle,
     isComplete: snap.isComplete,
     isSwapped: snap.isSwapped,
+    swapInfo: step.swapInfo ?? null,
   };
 }
 

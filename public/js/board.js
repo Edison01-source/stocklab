@@ -260,9 +260,13 @@ export function renderPriceBoard(container, state, options = {}) {
       const effTrackIdx = getEffectiveTrackIdx(item);
       const econSlot = econSlotsBySector[item];
       const stepAffected = affectedMap.get(item);
+      const isSwapSector =
+        Boolean(economyOverride?.swapInfo) &&
+        (economyOverride.swapInfo.fromSector === item ||
+          economyOverride.swapInfo.toSector === item);
       const isStepSpotlight =
         economyOverride &&
-        (economyOverride.activeSector === item || Boolean(stepAffected));
+        (economyOverride.activeSector === item || Boolean(stepAffected) || isSwapSector);
 
       const fx = getRecentSectorVisualState(item);
       const stepDelta = stepAffected ? stepAffected.priceAfter - stepAffected.priceBefore : 0;
@@ -295,7 +299,9 @@ export function renderPriceBoard(container, state, options = {}) {
             : '';
       }
 
-      const stepBadgeHtml = stepAffected?.triggeredCrash
+      const stepBadgeHtml = isSwapSector
+        ? `<span class="price-delta-chip is-neutral">⇄ TUKAR</span>`
+        : stepAffected?.triggeredCrash
         ? `<span class="price-delta-chip is-down">CRASH!</span>`
         : stepAffected?.triggeredSplit
         ? `<span class="price-delta-chip is-up">SPLIT ×2</span>`

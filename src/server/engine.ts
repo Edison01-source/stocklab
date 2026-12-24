@@ -1755,8 +1755,44 @@ function resolveEconomyPhase(state: GameState): void {
       if (effectiveCards[i].type === 'tax_amnesty') greenBonus++;
     }
 
-    // LANGKAH 6: Jalankan Kartu Ungu Prioritas lainnya (kiri ke kanan)
+    // LANGKAH 6: Jalankan Kartu Ungu Prioritas lainnya
+    // Pastikan World Oil Regulation (di slot Tambang) SELALU berjalan pertama setelah tukar,
+    // sehingga kartu lama Tambang yang berpindah ke slot kiri tidak pernah berjalan sebelum World Oil Regulation!
+    const runWorldOilStep = (slot: number) => {
+      const sector = state.sectorOrder[slot];
+      const sectorName = SECTOR_CONFIGS[sector].name;
+      const displayTitle = getDisplayTitle(slot, effectiveCards[slot]);
+      const res = applyPriceDelta(
+        state,
+        sector,
+        1,
+        'World Oil Regulation',
+        events,
+        slotFlags
+      );
+      pushStep({
+        slotIndex: slot,
+        sector,
+        cardTitle: displayTitle,
+        cardColor: activeCards[slot].color,
+        phaseTag: 'Prioritas Ungu',
+        headline: `${displayTitle} — ${sectorName} (${res.change.priceBefore} → ${res.change.priceAfter})`,
+        detail: res.detail,
+        category: res.change.triggeredSplit ? 'split' : 'price',
+        triggeredSplit: res.change.triggeredSplit,
+        affectedSectors: [res.change],
+        playerImpacts: res.playerImpacts,
+      });
+    };
+
+    let ranPrimaryWorldOilSlot = -1;
+    if (effectiveCards[tambangSlot]?.type === 'world_oil_regulation') {
+      runWorldOilStep(tambangSlot);
+      ranPrimaryWorldOilSlot = tambangSlot;
+    }
+
     for (let slot = 0; slot < 4; slot++) {
+      if (slot === ranPrimaryWorldOilSlot) continue;
       const card = effectiveCards[slot];
       const sector = state.sectorOrder[slot];
       const sectorName = SECTOR_CONFIGS[sector].name;
@@ -1764,27 +1800,7 @@ function resolveEconomyPhase(state: GameState): void {
 
       switch (card.type) {
         case 'world_oil_regulation': {
-          const res = applyPriceDelta(
-            state,
-            sector,
-            1,
-            'World Oil Regulation',
-            events,
-            slotFlags
-          );
-          pushStep({
-            slotIndex: slot,
-            sector,
-            cardTitle: displayTitle,
-            cardColor: activeCards[slot].color,
-            phaseTag: 'Prioritas Ungu',
-            headline: `${displayTitle} — ${sectorName} (${res.change.priceBefore} → ${res.change.priceAfter})`,
-            detail: res.detail,
-            category: res.change.triggeredSplit ? 'split' : 'price',
-            triggeredSplit: res.change.triggeredSplit,
-            affectedSectors: [res.change],
-            playerImpacts: res.playerImpacts,
-          });
+          runWorldOilStep(slot);
           break;
         }
 

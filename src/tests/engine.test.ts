@@ -611,6 +611,56 @@ describe('Economy Cards, Crash/Split & All 10 Purple Priority Cards', () => {
     );
   });
 
+  it('World Oil Regulation swaps first with zero effects, then runs +1 Tambang BEFORE Tambang old Purple card (Buyback) runs on origin sector', () => {
+    const { state } = makeStarted3PlayerGame();
+    state.sectorOrder = ['keuangan', 'konsumer', 'agrikultur', 'tambang'];
+    state.players[0].shares.tambang = 1;
+    state.players[0].shares.keuangan = 1;
+    const coinsBefore = state.players[0].coins;
+
+    state.economyDeck = [
+      findEconomyCard('world_oil_regulation'), // slot 0: Keuangan (kiri)
+      findEconomyCard('sideways'),             // slot 1: Konsumer
+      findEconomyCard('sideways'),             // slot 2: Agrikultur
+      findEconomyCard('buyback'),              // slot 3: Tambang (Ungu) -> wajib tukar dulu, jalan SETELAH World Oil Regulation!
+      ...state.economyDeck,
+    ];
+
+    state.phase = 'sell';
+    for (const p of state.players) {
+      p.hasConfirmedSell = false;
+    }
+    for (const p of state.players) {
+      submitSellOrder(state, p.id, {});
+    }
+
+    const summary = state.lastEconomySummary!;
+    const steps = summary.steps ?? [];
+
+    // Langkah 1: Tukar posisi dahulu — 0 perubahan harga, saham, maupun koin!
+    assert.ok(steps[0].swapInfo, 'Langkah 1 wajib berupa pertukaran posisi (swapInfo)');
+    assert.equal(steps[0].affectedSectors.length, 0, 'Langkah tukar tidak boleh mengubah harga dulu');
+    assert.equal(steps[0].playerImpacts.length, 0, 'Langkah tukar tidak boleh memicu dampak pemain dulu');
+    assert.equal(steps[0].sectorPricesAfter.tambang, 5);
+    assert.equal(steps[0].sectorPricesAfter.keuangan, 5);
+
+    // Langkah 2: World Oil Regulation (+1 Tambang) berjalan PERTAMA setelah tukar!
+    assert.equal(steps[1].sector, 'tambang');
+    assert.equal(steps[1].cardTitle, 'World Oil Regulation');
+    assert.equal(steps[1].sectorPricesAfter.tambang, 6);
+    assert.equal(steps[1].sectorPricesAfter.keuangan, 5, 'Keuangan belum berubah sebelum giliran Buyback');
+
+    // Langkah 3: Buyback (kartu lama Tambang) baru berjalan di sektor barunya (Keuangan), BUKAN Tambang!
+    assert.equal(steps[2].sector, 'keuangan');
+    assert.equal(steps[2].cardTitle, 'Buyback');
+    assert.equal(steps[2].sectorPricesAfter.keuangan, 6);
+
+    // Saham Tambang pemain TIDAK ikut dijual paksa oleh Buyback; yang dijual paksa hanya saham Keuangan!
+    assert.equal(state.players[0].shares.tambang, 1, 'Saham Tambang tidak boleh terkena Buyback lama Tambang');
+    assert.equal(state.players[0].shares.keuangan, 0, 'Saham Keuangan terjual paksa oleh Buyback setelah tukar');
+    assert.equal(state.players[0].coins, coinsBefore + 6);
+  });
+
   it('Resesi runs before others (>5 down 1) and Stimulus runs after others (<5 up 1)', () => {
     const { state } = makeStarted3PlayerGame();
     state.sectorTrackIndices.keuangan = SECTOR_CONFIGS.keuangan.track.indexOf(6); // >5
