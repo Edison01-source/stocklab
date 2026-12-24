@@ -410,14 +410,13 @@ function renderAll() {
     }
   );
 
-  const isOneScreenPhase =
-    currentState.phase === 'bidding' || currentState.phase === 'action';
+  const isCompactBoard = true;
   const economyOverride =
     currentState.phase === 'economy' ? getEconomyBoardOverride(currentState) : null;
-  els.liveView.classList.toggle('is-tabletop-compact', isOneScreenPhase);
+  els.liveView.classList.toggle('is-tabletop-compact', isCompactBoard);
 
   renderPriceBoard(els.priceBoard, currentState, {
-    compact: isOneScreenPhase,
+    compact: isCompactBoard,
     economyOverride,
   });
   renderJudgeAuditPanel(els.judgePanel, currentState, specState.projectorShield);

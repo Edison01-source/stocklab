@@ -197,7 +197,14 @@ export function renderPriceBoard(container, state, options = {}) {
                   ${getSectorIconImg('reksadana', 18, 'sector-header-icon')}
                   <span>Reksadana</span>
                 </span>
-                <span class="sector-header-price">${effectiveReksadana}</span>
+                <span class="sector-header-price">
+                  ${effectiveReksadana}
+                  ${
+                    isRksSpotlight
+                      ? `<span class="price-delta-chip is-up">UPD</span>`
+                      : ''
+                  }
+                </span>
               </div>
               <div class="compact-reksadana-strip">
                 <span>← ${esc(leftObj.shortName)} ${leftPrice} · ${esc(rightObj.shortName)} ${rightPrice} →</span>
@@ -222,7 +229,7 @@ export function renderPriceBoard(container, state, options = {}) {
                 ${effectiveReksadana}
                 ${
                   isRksSpotlight
-                    ? `<span class="price-delta-chip is-up">UPDATE</span>`
+                    ? `<span class="price-delta-chip is-up">UPD</span>`
                     : ''
                 }
               </span>
@@ -303,6 +310,21 @@ export function renderPriceBoard(container, state, options = {}) {
       if (compact) {
         const nearCrash = effTrackIdx === 0;
         const nearSplit = effTrackIdx === sec.track.length - 1;
+        const compactEconPreview = stepAffected
+          ? `
+            <div class="sector-econ-preview is-compact is-active-step">
+              <strong class="sector-econ-compact-title">${esc(economyOverride.cardTitle)}</strong>
+              <span class="sector-econ-compact-delta">${stepAffected.priceBefore}→${stepAffected.priceAfter}</span>
+            </div>
+          `
+          : econSlot && (!economyOverride || economyOverride.isComplete)
+          ? `
+            <div class="sector-econ-preview is-compact">
+              <strong class="sector-econ-compact-title">${esc(econSlot.finalCard.title)}</strong>
+              <span class="sector-econ-compact-delta">${econSlot.priceBefore}→${econSlot.priceAfter}</span>
+            </div>
+          `
+          : '';
         return `
           <div class="sector-column is-compact-card ${colFxClass}" data-sector="${esc(item)}">
             <div class="sector-header" style="background:${esc(sec.color)};">
@@ -326,6 +348,7 @@ export function renderPriceBoard(container, state, options = {}) {
                 .join('')}
               <span class="compact-edge is-split ${nearSplit ? 'is-warn' : ''}" title="Naik di atas ${sec.track[sec.track.length - 1]} = Split ×2">▲</span>
             </div>
+            ${compactEconPreview}
             ${renderSectorEconomyStackHtml(item, stackCount, true)}
           </div>
         `;

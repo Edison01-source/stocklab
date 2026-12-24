@@ -1562,8 +1562,12 @@ function resolveEconomyPhase(state: GameState): void {
     affectedSectors?: EconomyStepSectorChange[];
     playerImpacts?: EconomyPlayerImpact[];
     reksadanaBeforeOverride?: number;
+    swapInfo?: EconomyExecutionStep['swapInfo'];
+    skipExecutionOrder?: boolean;
   }) => {
-    markSlotExecuted(spec.slotIndex);
+    if (!spec.skipExecutionOrder) {
+      markSlotExecuted(spec.slotIndex);
+    }
     const nextRks = getReksadanaPrice(state);
     const prevRks = spec.reksadanaBeforeOverride ?? lastRecordedReksadana;
     lastRecordedReksadana = nextRks;
@@ -1585,6 +1589,7 @@ function resolveEconomyPhase(state: GameState): void {
       reksadanaAfter: nextRks,
       affectedSectors: spec.affectedSectors ?? [],
       playerImpacts: spec.playerImpacts ?? [],
+      ...(spec.swapInfo ? { swapInfo: spec.swapInfo } : {}),
     });
   };
 
@@ -1629,7 +1634,7 @@ function resolveEconomyPhase(state: GameState): void {
     });
     pushLog(state, msg, 'special');
   } else {
-    // LANGKAH 2: World Oil Regulation tukar dengan sektor Tambang
+    // LANGKAH 2: World Oil Regulation dibuka dulu di sektor asalnya (elemen kejutan!), baru bertukar dengan sektor Tambang
     const oilIdx = activeCards.findIndex(
       (c) => c.type === 'world_oil_regulation'
     );
@@ -1642,7 +1647,7 @@ function resolveEconomyPhase(state: GameState): void {
       swappedFrom[tambangSlot] = originSector;
       swappedFrom[oilIdx] = 'tambang';
 
-      const detail = `World Oil Regulation di ${SECTOR_CONFIGS[originSector].name} bertukar kartu dengan ${temp.title} di sektor Tambang.`;
+      const detail = `Kejutan! World Oil Regulation terbuka di sektor ${SECTOR_CONFIGS[originSector].name}, lalu langsung berpindah bertukar posisi dengan "${temp.title}" di sektor Tambang.`;
       events.push({
         id: `ev_${events.length + 1}`,
         category: 'priority',
@@ -1651,14 +1656,21 @@ function resolveEconomyPhase(state: GameState): void {
         detail,
       });
       pushStep({
-        slotIndex: tambangSlot,
-        sector: 'tambang',
+        slotIndex: oilIdx,
+        sector: originSector,
         cardTitle: 'World Oil Regulation',
         cardColor: 'ungu',
-        phaseTag: 'Prioritas · Tukar Posisi',
-        headline: `World Oil Regulation berpindah ke Tambang`,
+        phaseTag: 'Kejutan · Tukar Posisi',
+        headline: `World Oil Regulation terbuka di ${SECTOR_CONFIGS[originSector].name} ⇄ bertukar ke Tambang!`,
         detail,
         category: 'priority',
+        skipExecutionOrder: true,
+        swapInfo: {
+          fromSlotIndex: oilIdx,
+          toSlotIndex: tambangSlot,
+          fromSector: originSector,
+          toSector: 'tambang',
+        },
       });
     }
 

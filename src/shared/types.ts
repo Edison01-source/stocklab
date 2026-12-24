@@ -160,6 +160,13 @@ export interface EconomyStepSectorChange {
   triggeredSplit?: boolean;
 }
 
+export interface EconomyCardSwapInfo {
+  fromSlotIndex: number;
+  toSlotIndex: number;
+  fromSector: SectorId;
+  toSector: SectorId;
+}
+
 export interface EconomyExecutionStep {
   stepNumber: number;
   slotIndex: number | null;
@@ -178,6 +185,8 @@ export interface EconomyExecutionStep {
   reksadanaAfter: number;
   affectedSectors: EconomyStepSectorChange[];
   playerImpacts: EconomyPlayerImpact[];
+  /** Diisi saat World Oil Regulation dibuka di sektor lain lalu bertukar posisi ke Tambang. */
+  swapInfo?: EconomyCardSwapInfo;
 }
 
 export interface EconomyPersonalImpactItem {

@@ -44,6 +44,11 @@ function renderPeekBanner(state) {
               <div class="eco-card-body">
                 <div class="eco-card-title">${esc(item.card.title)}</div>
                 <div class="eco-card-effect">${esc(item.card.shortEffect)}</div>
+                ${
+                  item.card.type === 'world_oil_regulation' && item.sector !== 'tambang'
+                    ? `<span class="tag tag-purple" style="margin:4px 0;">Posisi saat ini di ${esc(ASSET_NAMES[item.sector])} · Baru pindah ke Tambang saat dibuka!</span>`
+                    : ''
+                }
                 <div class="eco-card-desc">${esc(item.card.description)}</div>
               </div>
             </div>
@@ -1460,17 +1465,31 @@ export function renderEconomySequentialBodyHtml(state, options = {}) {
   }
 
   // 4 Kartu Ekonomi yang terbuka satu per satu sesuai giliran eksekusi
+  const isSwapped = playback.isSwapped !== false;
+  const activeSwap = activeStep?.swapInfo ?? null;
   const cardsGridHtml = `
     <div class="economy-cards-grid">
       ${summary.slots
         .map((slot) => {
-          const card = slot.finalCard;
+          const card = isSwapped ? slot.finalCard : slot.originalCard;
           const artUrl = ECONOMY_CARD_ART_URLS[card.color];
           const isRevealed = playback.revealedSlots.has(slot.slotIndex);
-          const isActiveCard = activeSlotIdx === slot.slotIndex && !playback.isComplete;
-          const isSelectedCard = activeSlotIdx === slot.slotIndex;
+          const isSwapParticipant =
+            Boolean(activeSwap) &&
+            (activeSwap.fromSlotIndex === slot.slotIndex ||
+              activeSwap.toSlotIndex === slot.slotIndex);
+          const isSwapLanded = Boolean(playback.swapLandedSlots?.has(slot.slotIndex));
+          const isActiveCard =
+            (activeSlotIdx === slot.slotIndex || isSwapParticipant) && !playback.isComplete;
+          const isSelectedCard = activeSlotIdx === slot.slotIndex || isSwapParticipant;
           const isExecuted = playback.executedSlots.has(slot.slotIndex);
-          const slotFirstStepIdx = steps.findIndex((s) => s.slotIndex === slot.slotIndex);
+          const slotFirstStepIdx = steps.findIndex(
+            (s) => s.slotIndex === slot.slotIndex && !s.swapInfo
+          );
+          const fallbackStepIdx =
+            slotFirstStepIdx >= 0
+              ? slotFirstStepIdx
+              : steps.findIndex((s) => s.slotIndex === slot.slotIndex);
           const showCrash = isExecuted && slot.triggeredCrash;
           const showSplit = isExecuted && slot.triggeredSplit;
 
@@ -1483,6 +1502,8 @@ export function renderEconomySequentialBodyHtml(state, options = {}) {
           const stateCardCls = [
             isSelectedCard ? 'is-spotlight-card' : '',
             isActiveCard ? 'is-running-now' : '',
+            isSwapParticipant ? 'is-swap-active' : '',
+            isSwapLanded ? 'is-swap-landed' : '',
             isJustFlipped ? 'is-just-flipped' : '',
             !isRevealed ? 'is-waiting-reveal' : '',
             isRevealed && !isSelectedCard && !playback.isComplete ? 'is-dimmed-card' : '',
@@ -1490,9 +1511,11 @@ export function renderEconomySequentialBodyHtml(state, options = {}) {
             .filter(Boolean)
             .join(' ');
 
-          const orderPill = isActiveCard
+          const orderPill = isSwapParticipant && !isSwapped
+            ? `<span class="eco-order-badge is-live">⇄ TUKAR</span>`
+            : isActiveCard
             ? `<span class="eco-order-badge is-live">▶ #${slot.executionOrder ?? activeStep?.stepNumber ?? ''}</span>`
-            : slot.executionOrder
+            : slot.executionOrder && isSwapped
             ? `<span class="eco-order-badge">#${slot.executionOrder}</span>`
             : '';
 
@@ -1500,7 +1523,7 @@ export function renderEconomySequentialBodyHtml(state, options = {}) {
             <div
               class="eco-flip-card ${isRevealed ? 'is-flipped' : 'is-unflipped'} ${stateCardCls}"
               data-slot-index="${slot.slotIndex}"
-              ${slotFirstStepIdx >= 0 ? `data-jump-step="${slotFirstStepIdx}"` : ''}
+              ${fallbackStepIdx >= 0 ? `data-jump-step="${fallbackStepIdx}"` : ''}
               title="${isRevealed ? 'Klik untuk melihat efek kartu ini di papan harga' : 'Menunggu giliran dibuka...'}"
             >
               <div class="eco-flip-inner">
@@ -1534,18 +1557,26 @@ export function renderEconomySequentialBodyHtml(state, options = {}) {
                     <div class="eco-card-title">${esc(card.title)}</div>
                     <div class="eco-card-effect">${esc(card.shortEffect)}</div>
                     ${
-                      slot.swappedFromSector
+                      !isSwapped &&
+                      card.type === 'world_oil_regulation' &&
+                      slot.sector !== 'tambang'
+                        ? `<span class="tag tag-purple tt-swap-banner-pill">⚡ Kejutan! Pindah ke Tambang ⇄</span>`
+                        : isSwapped && slot.swappedFromSector
                         ? `<span class="tag tag-purple">Tukar dari ${esc(ASSET_NAMES[slot.swappedFromSector])}</span>`
                         : ''
                     }
                     ${
-                      slot.copiedFromSector
+                      isSwapped && slot.copiedFromSector
                         ? `<span class="tag tag-purple">Salin ${esc(ASSET_NAMES[slot.copiedFromSector])}</span>`
                         : ''
                     }
                     <div class="eco-card-desc">${esc(card.description)}</div>
                     <div class="eco-price-delta">
-                      Harga: ${slot.priceBefore} → ${slot.priceAfter}
+                      ${
+                        !isSwapped && isSwapParticipant
+                          ? `Menukar posisi dengan ${esc(ASSET_NAMES[slot.sector === 'tambang' ? activeSwap.fromSector : 'tambang'])}...`
+                          : `Harga: ${slot.priceBefore} → ${slot.priceAfter}`
+                      }
                       ${
                         showCrash
                           ? `<span class="tag tag-red" style="gap:4px;"><img src="${CRASH_ICON_URL}" alt="" width="13" height="13" /> CRASH!</span>`

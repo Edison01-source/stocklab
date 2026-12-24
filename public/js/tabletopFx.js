@@ -564,6 +564,89 @@ export function animateActionCardPlayed(event) {
 }
 
 /**
+ * Animasi tukar posisi fisik (cross-slide) antara 2 kartu Ekonomi di meja
+ * (dipakai saat World Oil Regulation terbuka di sektor lain lalu berpindah ke Tambang).
+ */
+export function animateEconomyCardSwap(fromSlotIndex, toSlotIndex, onSwapComplete) {
+  const fromEl = document.querySelector(
+    `.eco-flip-card[data-slot-index="${fromSlotIndex}"]`
+  );
+  const toEl = document.querySelector(
+    `.eco-flip-card[data-slot-index="${toSlotIndex}"]`
+  );
+
+  if (!fromEl || !toEl || prefersReducedMotion()) {
+    if (onSwapComplete) onSwapComplete();
+    return;
+  }
+
+  const rFrom = fromEl.getBoundingClientRect();
+  const rTo = toEl.getBoundingClientRect();
+  const dx = rTo.left - rFrom.left;
+  const dy = rTo.top - rFrom.top;
+
+  if (Math.abs(dx) < 2 && Math.abs(dy) < 2) {
+    if (onSwapComplete) onSwapComplete();
+    return;
+  }
+
+  fromEl.style.zIndex = '40';
+  toEl.style.zIndex = '35';
+  fromEl.classList.add('is-swap-gliding');
+  toEl.classList.add('is-swap-gliding');
+
+  playCardDeal(0);
+  playCardFlip(0.14);
+
+  const duration = 680;
+  const easing = 'cubic-bezier(0.22, 0.85, 0.28, 1)';
+
+  const animFrom = fromEl.animate(
+    [
+      { transform: 'translate3d(0px, 0px, 0) scale(1) rotate(0deg)' },
+      {
+        transform: `translate3d(${Math.round(dx * 0.5)}px, ${Math.round(dy * 0.5 - 32)}px, 0) scale(1.07) rotate(${dx > 0 ? 4 : -4}deg)`,
+        offset: 0.5,
+      },
+      { transform: `translate3d(${Math.round(dx)}px, ${Math.round(dy)}px, 0) scale(1) rotate(0deg)` },
+    ],
+    { duration, easing, fill: 'forwards' }
+  );
+
+  const animTo = toEl.animate(
+    [
+      { transform: 'translate3d(0px, 0px, 0) scale(1) rotate(0deg)' },
+      {
+        transform: `translate3d(${Math.round(-dx * 0.5)}px, ${Math.round(-dy * 0.5 + 24)}px, 0) scale(0.96) rotate(${dx > 0 ? -3 : 3}deg)`,
+        offset: 0.5,
+      },
+      { transform: `translate3d(${Math.round(-dx)}px, ${Math.round(-dy)}px, 0) scale(1) rotate(0deg)` },
+    ],
+    { duration, easing, fill: 'forwards' }
+  );
+
+  let finished = false;
+  const finishSwap = () => {
+    if (finished) return;
+    finished = true;
+    try {
+      animFrom.cancel();
+      animTo.cancel();
+    } catch {
+      // ignore
+    }
+    fromEl.style.zIndex = '';
+    toEl.style.zIndex = '';
+    fromEl.classList.remove('is-swap-gliding');
+    toEl.classList.remove('is-swap-gliding');
+    if (onSwapComplete) onSwapComplete();
+  };
+
+  animFrom.onfinish = finishSwap;
+  window.setTimeout(finishSwap, duration + 90);
+}
+
+/**
  * Animasi langkah Fase Ekonomi 1-per-1:
  * Kartu Ekonomi ditarik dari tumpukan abu-abu di bawah sektor -> flip -> buang ke Discard,
  * serta perpindahan koin vektor Bank <-> Pemain (Dividen, Buyback, Extra Fee, Pajak Jalan).
@@ -571,9 +654,31 @@ export function animateActionCardPlayed(event) {
 export function animateEconomyStepTabletop(step) {
   if (!step) return;
   const discardEl = document.querySelector('[data-deck="discard"]');
+  const econStage = document.querySelector('#phase-stage') || document.querySelector('#spec-stage');
+
+  // Langkah tukar World Oil Regulation: tarik kedua kartu dari sektor asalnya ke panggung tanpa membuang dulu
+  if (step.swapInfo && econStage) {
+    const sectorsToDraw = [step.swapInfo.fromSector, step.swapInfo.toSector];
+    sectorsToDraw.forEach((sec, idx) => {
+      const stackEl = document.querySelector(`[data-sector-eco-stack="${CSS.escape(sec)}"]`);
+      if (stackEl) {
+        animateCardFlight({
+          fromEl: stackEl,
+          toEl: econStage,
+          backUrl: ECONOMY_CARD_BACK_URL,
+          flipMidFlight: true,
+          width: 54,
+          height: 76,
+          delayMs: idx * 90,
+          durationMs: 380,
+        });
+      }
+    });
+    return;
+  }
+
   if (step.sector && step.sector !== 'reksadana') {
     const stackEl = document.querySelector(`[data-sector-eco-stack="${CSS.escape(step.sector)}"]`);
-    const econStage = document.querySelector('#phase-stage') || document.querySelector('#spec-stage');
     if (stackEl && econStage) {
       animateCardFlight({
         fromEl: stackEl,
@@ -793,13 +898,14 @@ export function runPostRenderTabletopAnimations(prevState, nextState) {
   }
 }
 
-// Ekspos helper global untuk inspeksi / demo perpindahan koin (bank<->pemain, pemain<->pemain)
+// Ekspos helper global untuk inspeksi / demo perpindahan koin (bank<->pemain, pemain<->pemain) & swap kartu
 if (typeof window !== 'undefined') {
   window.__stocklabTabletopFx = {
     animateCoinTransfer,
     animateCardFlight,
     animateEconomyDeckDeal,
     animateActionDeckDeal,
+    animateEconomyCardSwap,
     decomposeCoins,
   };
 }

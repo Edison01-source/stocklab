@@ -361,16 +361,14 @@ function renderAll() {
   els.viewLobby.classList.add('hidden');
   els.viewGame.classList.remove('hidden');
 
-  const isOneScreenPhase =
-    currentState.phase === 'bidding' || currentState.phase === 'action';
   const isCompactBoard =
     uiDraft.compactBoardOverride !== null
       ? uiDraft.compactBoardOverride
-      : isOneScreenPhase;
+      : true;
   const economyOverride =
     currentState.phase === 'economy' ? getEconomyBoardOverride(currentState) : null;
 
-  els.viewGame.classList.toggle('is-tabletop-compact', isOneScreenPhase);
+  els.viewGame.classList.toggle('is-tabletop-compact', isCompactBoard);
 
   const economyPlaybackHandlers = {
     onEcoTogglePlay: () => toggleEconomyPlaybackPause(() => currentState, renderAll),

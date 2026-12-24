@@ -505,23 +505,90 @@ describe('Economy Cards, Crash/Split & All 10 Purple Priority Cards', () => {
     assert.equal(state.players[0].coins, coinsBefore, 'Dividen harus ikut dibatalkan');
   });
 
-  it('World Oil Regulation swaps with Tambang, raises Tambang +1, and runs Tambang old card on origin sector', () => {
+  it('World Oil Regulation stays unswapped on Info Bursa peek, opens at origin sector with swapInfo, then swaps with Tambang (+1) and runs Tambang old card on origin sector', () => {
     const { state } = makeStarted3PlayerGame();
-    setUpSellToEconomy(
-      state,
-      ['keuangan', 'konsumer', 'agrikultur', 'tambang'],
-      [
-        findEconomyCard('world_oil_regulation'),
-        findEconomyCard('sideways'),
-        findEconomyCard('sideways'),
-        findEconomyCard('melaju'), // +2 di Tambang, harus pindah ke Keuangan!
-      ]
+    state.sectorOrder = ['keuangan', 'konsumer', 'agrikultur', 'tambang'];
+    state.economyDeck = [
+      findEconomyCard('world_oil_regulation'),
+      findEconomyCard('sideways'),
+      findEconomyCard('sideways'),
+      findEconomyCard('melaju'), // +2 di Tambang, harus pindah ke Keuangan SETELAH dibuka!
+      ...state.economyDeck,
+    ];
+
+    // Sebelum Fase Ekonomi dibuka: saat diintip dengan Info Bursa, kartu TIDAK boleh sudah ditukar!
+    state.phase = 'action';
+    state.activeTurnPointer = 0;
+    const actor = state.players[0];
+    state.turnOrder = state.players.map((p) => p.id);
+    state.marketCards = [
+      { id: 'ib_oil_test', sector: 'keuangan', action: 'info_bursa' },
+      { id: 'dummy_keep_1', sector: 'konsumer', action: 'rumor' },
+    ];
+    playActionTurn(state, actor.id, {
+      cardId: 'ib_oil_test',
+      mode: 'use_action',
+      infoBursaSectors: ['keuangan', 'tambang'],
+    });
+    assert.equal(actor.peekedEconomy?.length, 2);
+    assert.equal(actor.peekedEconomy?.[0].sector, 'keuangan');
+    assert.equal(
+      actor.peekedEconomy?.[0].card.type,
+      'world_oil_regulation',
+      'Info Bursa wajib melihat World Oil Regulation masih di sektor asalnya (Keuangan), belum ditukar ke Tambang!'
     );
+    assert.equal(actor.peekedEconomy?.[1].sector, 'tambang');
+    assert.equal(
+      actor.peekedEconomy?.[1].card.type,
+      'melaju',
+      'Info Bursa di sektor Tambang wajib melihat kartu asli Tambang (Melaju) sebelum dibuka!'
+    );
+
+    // Masuk Fase Jual -> Fase Ekonomi (kartu dibuka baru bertukar!)
+    state.phase = 'sell';
+    for (const p of state.players) {
+      p.hasConfirmedSell = false;
+    }
+    for (const p of state.players) {
+      submitSellOrder(state, p.id, {});
+    }
+
+    const summary = state.lastEconomySummary!;
+    assert.equal(summary.slots[0].originalCard.type, 'world_oil_regulation');
+    assert.equal(summary.slots[3].originalCard.type, 'melaju');
+    assert.equal(summary.slots[3].finalCard.type, 'world_oil_regulation');
+    assert.equal(summary.slots[0].finalCard.type, 'melaju');
+
+    // Langkah 1 wajib membuka di sektor asal (slot 0 = Keuangan) dengan swapInfo untuk animasi sliding ke Tambang (slot 3)
+    const swapStep = summary.steps?.[0];
+    assert.ok(swapStep?.swapInfo, 'Langkah tukar wajib menyertakan swapInfo untuk animasi sliding');
+    assert.equal(swapStep?.slotIndex, 0);
+    assert.equal(swapStep?.sector, 'keuangan');
+    assert.deepEqual(swapStep?.swapInfo, {
+      fromSlotIndex: 0,
+      toSlotIndex: 3,
+      fromSector: 'keuangan',
+      toSector: 'tambang',
+    });
 
     // Tambang dapat World Oil Regulation (+1): 5 -> 6
     assert.equal(getSectorPrice(state, 'tambang'), 6);
     // Keuangan dapat Melaju (+2): [1,3,4,5,6,7,9] idx 3 -> idx 5 = 7
     assert.equal(getSectorPrice(state, 'keuangan'), 7);
+
+    // Pastikan dalam pengacakan normal (200 sesi), World Oil Regulation tersebar ke seluruh 4 sektor (tidak pernah dipaksa ke Tambang)
+    const seenSectors = new Set<string>();
+    for (let trial = 0; trial < 200; trial++) {
+      const { state: s } = makeStarted3PlayerGame(trial + 1);
+      const idx = s.economyDeck.findIndex((c) => c.type === 'world_oil_regulation');
+      const sec = s.sectorOrder[idx % 4];
+      seenSectors.add(sec);
+    }
+    assert.equal(
+      seenSectors.size,
+      4,
+      'World Oil Regulation harus bisa muncul acak di keempat sektor (Keuangan, Konsumer, Agrikultur, Tambang)'
+    );
   });
 
   it('Resesi runs before others (>5 down 1) and Stimulus runs after others (<5 up 1)', () => {

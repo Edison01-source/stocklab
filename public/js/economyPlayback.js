@@ -12,10 +12,15 @@ import {
   playStockCrash,
   playStockSplit,
 } from './sfx.js';
-import { animateEconomyStepTabletop } from './tabletopFx.js';
+import {
+  animateEconomyCardSwap,
+  animateEconomyStepTabletop,
+} from './tabletopFx.js';
 import { ASSET_NAMES } from './utils.js';
 
 const STEP_INTERVAL_MS = 1850;
+const SWAP_STEP_INTERVAL_MS = 2750;
+const SWAP_REVEAL_PAUSE_MS = 860;
 
 const playback = {
   key: '',
@@ -25,6 +30,9 @@ const playback = {
   isPlaying: false,
   isComplete: false,
   timerHandle: null,
+  swapTimerHandle: null,
+  swapPhase: 'swapped', // 'pre_swap' | 'swapping' | 'swapped'
+  swapLandedSlots: new Set(),
   lastFxStepKey: '',
 };
 
@@ -33,6 +41,10 @@ function clearTimer() {
     window.clearTimeout(playback.timerHandle);
     playback.timerHandle = null;
   }
+  if (playback.swapTimerHandle) {
+    window.clearTimeout(playback.swapTimerHandle);
+    playback.swapTimerHandle = null;
+  }
 }
 
 function getEconomyKey(state) {
@@ -40,8 +52,17 @@ function getEconomyKey(state) {
   return `${state.roomCode}_w${state.lastEconomySummary.week}`;
 }
 
+function getSwapStepIndex(steps) {
+  return (steps ?? []).findIndex((s) => Boolean(s?.swapInfo));
+}
+
 function revealSlotForStep(step, summary) {
   if (!step) return;
+  if (step.swapInfo) {
+    playback.revealedSlots.add(step.swapInfo.fromSlotIndex);
+    playback.revealedSlots.add(step.swapInfo.toSlotIndex);
+    return;
+  }
   if (typeof step.slotIndex === 'number' && step.slotIndex >= 0 && step.slotIndex < 4) {
     playback.revealedSlots.add(step.slotIndex);
     // Jika kartu ini hasil tukar World Oil Regulation, tampilkan juga kartu pasangan yang bertukar
@@ -51,6 +72,28 @@ function revealSlotForStep(step, summary) {
       if (pair) playback.revealedSlots.add(pair.slotIndex);
     }
   }
+}
+
+function scheduleSwapSlideIfNeeded(step, key, getState, onStepRender) {
+  if (!step?.swapInfo) return;
+  playback.swapPhase = 'pre_swap';
+  playback.swapLandedSlots = new Set();
+
+  const { fromSlotIndex, toSlotIndex } = step.swapInfo;
+  playback.swapTimerHandle = window.setTimeout(() => {
+    const latest = getState();
+    if (!latest || getEconomyKey(latest) !== key) return;
+    if (playback.swapPhase !== 'pre_swap') return;
+
+    playback.swapPhase = 'swapping';
+    animateEconomyCardSwap(fromSlotIndex, toSlotIndex, () => {
+      const curr = getState();
+      if (!curr || getEconomyKey(curr) !== key) return;
+      playback.swapPhase = 'swapped';
+      playback.swapLandedSlots = new Set([fromSlotIndex, toSlotIndex]);
+      onStepRender();
+    });
+  }, SWAP_REVEAL_PAUSE_MS);
 }
 
 function triggerStepAudioAndVisualFx(state, step, newlyRevealedCard) {
@@ -124,7 +167,10 @@ function triggerStepAudioAndVisualFx(state, step, newlyRevealedCard) {
 }
 
 function scheduleNextStep(getState, onStepRender) {
-  clearTimer();
+  if (playback.timerHandle) {
+    window.clearTimeout(playback.timerHandle);
+    playback.timerHandle = null;
+  }
   if (!playback.isPlaying) return;
   const state = getState();
   const summary = state?.lastEconomySummary;
@@ -137,10 +183,14 @@ function scheduleNextStep(getState, onStepRender) {
   if (playback.stepIndex >= steps.length - 1) {
     playback.isPlaying = false;
     playback.isComplete = true;
+    playback.swapPhase = 'swapped';
     for (let i = 0; i < 4; i++) playback.revealedSlots.add(i);
     onStepRender();
     return;
   }
+
+  const currentStep = steps[playback.stepIndex];
+  const waitMs = currentStep?.swapInfo ? SWAP_STEP_INTERVAL_MS : STEP_INTERVAL_MS;
 
   playback.timerHandle = window.setTimeout(() => {
     const latest = getState();
@@ -153,6 +203,7 @@ function scheduleNextStep(getState, onStepRender) {
 
     const nextIdx = Math.min(latestSteps.length - 1, playback.stepIndex + 1);
     playback.stepIndex = nextIdx;
+    playback.swapLandedSlots = new Set();
     const step = latestSteps[nextIdx];
     const wasRevealed =
       typeof step?.slotIndex === 'number' && playback.revealedSlots.has(step.slotIndex);
@@ -160,9 +211,21 @@ function scheduleNextStep(getState, onStepRender) {
       typeof step?.slotIndex === 'number' && !wasRevealed ? step.slotIndex : null;
     revealSlotForStep(step, latestSummary);
 
+    const swapIdx = getSwapStepIndex(latestSteps);
+    if (step?.swapInfo) {
+      scheduleSwapSlideIfNeeded(step, playback.key, getState, onStepRender);
+    } else if (swapIdx === -1 || nextIdx > swapIdx) {
+      playback.swapPhase = 'swapped';
+    } else {
+      playback.swapPhase = 'pre_swap';
+    }
+
     if (nextIdx >= latestSteps.length - 1) {
       playback.isComplete = true;
       playback.isPlaying = false;
+      if (!step?.swapInfo) {
+        playback.swapPhase = 'swapped';
+      }
       for (let i = 0; i < 4; i++) playback.revealedSlots.add(i);
     }
 
@@ -176,7 +239,7 @@ function scheduleNextStep(getState, onStepRender) {
     if (playback.isPlaying && !playback.isComplete) {
       scheduleNextStep(getState, onStepRender);
     }
-  }, STEP_INTERVAL_MS);
+  }, waitMs);
 }
 
 export function syncEconomyPlayback(getState, onStepRender) {
@@ -191,6 +254,8 @@ export function syncEconomyPlayback(getState, onStepRender) {
       playback.newlyFlippedSlot = null;
       playback.isPlaying = false;
       playback.isComplete = false;
+      playback.swapPhase = 'swapped';
+      playback.swapLandedSlots.clear();
       playback.lastFxStepKey = '';
     }
     return;
@@ -209,16 +274,20 @@ export function syncEconomyPlayback(getState, onStepRender) {
   playback.stepIndex = 0;
   playback.revealedSlots = new Set();
   playback.newlyFlippedSlot = null;
+  playback.swapLandedSlots = new Set();
   playback.lastFxStepKey = '';
 
   if (steps.length === 0) {
     playback.isPlaying = false;
     playback.isComplete = true;
+    playback.swapPhase = 'swapped';
     for (let i = 0; i < 4; i++) playback.revealedSlots.add(i);
     return;
   }
 
   const firstStep = steps[0];
+  const swapIdx = getSwapStepIndex(steps);
+  playback.swapPhase = swapIdx === -1 ? 'swapped' : 'pre_swap';
   playback.newlyFlippedSlot =
     typeof firstStep.slotIndex === 'number' ? firstStep.slotIndex : null;
   revealSlotForStep(firstStep, summary);
@@ -235,6 +304,10 @@ export function syncEconomyPlayback(getState, onStepRender) {
       triggerStepAudioAndVisualFx(latest, firstStep, typeof firstStep.slotIndex === 'number');
     }
   }, 120);
+
+  if (firstStep.swapInfo) {
+    scheduleSwapSlideIfNeeded(firstStep, key, getState, onStepRender);
+  }
 
   if (playback.isPlaying) {
     scheduleNextStep(getState, onStepRender);
@@ -256,6 +329,9 @@ export function getEconomyPlaybackSnapshot(state) {
       newlyFlippedSlot: null,
       isPlaying: false,
       isComplete: true,
+      isSwapped: true,
+      swapPhase: 'swapped',
+      swapLandedSlots: new Set(),
     };
   }
 
@@ -264,8 +340,20 @@ export function getEconomyPlaybackSnapshot(state) {
   const executedSlots = new Set();
   for (let i = 0; i <= safeIdx; i++) {
     const s = steps[i];
-    if (typeof s.slotIndex === 'number') {
+    if (typeof s.slotIndex === 'number' && !s.swapInfo) {
       executedSlots.add(s.slotIndex);
+    }
+  }
+
+  const swapIdx = getSwapStepIndex(steps);
+  let isSwapped = true;
+  if (swapIdx !== -1) {
+    if (safeIdx < swapIdx) {
+      isSwapped = false;
+    } else if (safeIdx === swapIdx) {
+      isSwapped = playback.swapPhase === 'swapped';
+    } else {
+      isSwapped = true;
     }
   }
 
@@ -279,6 +367,9 @@ export function getEconomyPlaybackSnapshot(state) {
     newlyFlippedSlot: playback.newlyFlippedSlot,
     isPlaying: playback.isPlaying,
     isComplete: playback.isComplete,
+    isSwapped,
+    swapPhase: playback.swapPhase,
+    swapLandedSlots: new Set(playback.swapLandedSlots),
   };
 }
 
@@ -298,6 +389,7 @@ export function getEconomyBoardOverride(state) {
     triggeredSplit: step.triggeredSplit,
     cardTitle: step.cardTitle,
     isComplete: snap.isComplete,
+    isSwapped: snap.isSwapped,
   };
 }
 
@@ -341,6 +433,7 @@ export function jumpToEconomyStep(targetIdx, getState, onStepRender) {
 
   clearTimer();
   playback.isPlaying = false;
+  playback.swapLandedSlots = new Set();
   const safeIdx = Math.max(0, Math.min(steps.length - 1, targetIdx));
   const prevRevealed = new Set(playback.revealedSlots);
   playback.stepIndex = safeIdx;
@@ -358,9 +451,22 @@ export function jumpToEconomyStep(targetIdx, getState, onStepRender) {
     playback.isComplete = false;
   }
 
+  const swapIdx = getSwapStepIndex(steps);
+  if (steps[safeIdx]?.swapInfo) {
+    playback.swapPhase = 'pre_swap';
+  } else if (swapIdx === -1 || safeIdx > swapIdx) {
+    playback.swapPhase = 'swapped';
+  } else {
+    playback.swapPhase = 'pre_swap';
+  }
+
   playback.lastFxStepKey = '';
   triggerStepAudioAndVisualFx(state, steps[safeIdx], playback.newlyFlippedSlot !== null);
   onStepRender();
+
+  if (steps[safeIdx]?.swapInfo) {
+    scheduleSwapSlideIfNeeded(steps[safeIdx], playback.key, getState, onStepRender);
+  }
 }
 
 export function skipEconomyPlaybackToEnd(getState, onStepRender) {
@@ -370,6 +476,8 @@ export function skipEconomyPlaybackToEnd(getState, onStepRender) {
   clearTimer();
   playback.isPlaying = false;
   playback.isComplete = true;
+  playback.swapPhase = 'swapped';
+  playback.swapLandedSlots = new Set();
   playback.stepIndex = steps.length - 1;
   playback.newlyFlippedSlot = null;
   for (let i = 0; i < 4; i++) playback.revealedSlots.add(i);
@@ -385,7 +493,10 @@ export function replayEconomyPlayback(getState, onStepRender) {
   clearTimer();
   playback.stepIndex = 0;
   playback.revealedSlots = new Set();
+  playback.swapLandedSlots = new Set();
   playback.lastFxStepKey = '';
+  const swapIdx = getSwapStepIndex(steps);
+  playback.swapPhase = swapIdx === -1 ? 'swapped' : 'pre_swap';
   playback.newlyFlippedSlot =
     typeof steps[0]?.slotIndex === 'number' ? steps[0].slotIndex : null;
   revealSlotForStep(steps[0], summary);
@@ -396,6 +507,9 @@ export function replayEconomyPlayback(getState, onStepRender) {
   }
   triggerStepAudioAndVisualFx(state, steps[0], true);
   onStepRender();
+  if (steps[0]?.swapInfo) {
+    scheduleSwapSlideIfNeeded(steps[0], playback.key, getState, onStepRender);
+  }
   if (playback.isPlaying) {
     scheduleNextStep(getState, onStepRender);
   }
