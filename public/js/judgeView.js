@@ -322,10 +322,11 @@ export function renderJudgeAuditPanel(container, state, projectorShield) {
 
 function renderReadOnlyMarketCards(state, metadata) {
   const actionsMeta = metadata?.actions ?? {};
-  const count = state.marketCards.length;
-  const cols = count >= 9 ? 5 : count >= 7 ? 4 : 3;
+  const totalSlots = Math.max((state.players?.length ?? 3) * 2, state.marketCards.length);
+  const cols = totalSlots >= 9 ? 5 : totalSlots >= 7 ? 4 : 3;
+  const emptyCount = Math.max(0, totalSlots - state.marketCards.length);
   return `
-    <div class="market-cards-grid cols-${cols}" data-cols="${cols}">
+    <div class="market-cards-grid is-static-grid cols-${cols}" data-cols="${cols}">
       ${state.marketCards
         .map((card) => {
           const actionInfo = actionsMeta[card.action] ?? { title: card.action, shortDesc: '' };
@@ -357,6 +358,12 @@ function renderReadOnlyMarketCards(state, metadata) {
           `;
         })
         .join('')}
+      ${Array.from({ length: emptyCount }, () => `
+        <div class="market-card-slot-empty" aria-hidden="true">
+          <span class="market-slot-dot">SL</span>
+          <span class="market-slot-text">Terambil</span>
+        </div>
+      `).join('')}
     </div>
   `;
 }

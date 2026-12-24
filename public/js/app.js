@@ -471,26 +471,7 @@ function renderAll() {
     }
   );
 
-  renderSixSeatTabletopFrame(
-    {
-      bandarContainer: els.ttBandarSlot,
-      leftSeatsContainer: els.ttSeatsLeft,
-      rightSeatsContainer: els.ttSeatsRight,
-      bottomSeatContainer: els.ttSeatBottom,
-    },
-    currentState,
-    {
-      hideMyCoins: uiDraft.hideCoins,
-      isJudgeView: false,
-    }
-  );
-
-  renderPriceBoard(els.priceBoard, currentState, {
-    compact: isCompactBoard,
-    economyOverride,
-  });
-
-  renderPhaseStage(els.phaseStage, currentState, metadata, uiDraft, {
+  const stageAndSeatHandlers = {
     ...economyPlaybackHandlers,
     onRerender: renderAll,
     onPickOrderCard: (slotIndex) => {
@@ -513,7 +494,30 @@ function renderAll() {
     },
     onRestartLobby: () => sendWs('restart_lobby'),
     onLeaveRoom: leaveCurrentRoom,
+  };
+
+  renderSixSeatTabletopFrame(
+    {
+      bandarContainer: els.ttBandarSlot,
+      leftSeatsContainer: els.ttSeatsLeft,
+      rightSeatsContainer: els.ttSeatsRight,
+      bottomSeatContainer: els.ttSeatBottom,
+    },
+    currentState,
+    {
+      hideMyCoins: uiDraft.hideCoins,
+      isJudgeView: false,
+      uiDraft,
+      seatHandlers: stageAndSeatHandlers,
+    }
+  );
+
+  renderPriceBoard(els.priceBoard, currentState, {
+    compact: isCompactBoard,
+    economyOverride,
   });
+
+  renderPhaseStage(els.phaseStage, currentState, metadata, uiDraft, stageAndSeatHandlers);
 
   renderPlayersPanel(els.playersPanel, currentState);
   renderLogPanel(els.logPanel, currentState);

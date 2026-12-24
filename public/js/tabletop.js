@@ -1,13 +1,15 @@
-import { ACTION_CARD_ART_URLS, getSectorIconImg } from './fx.js';
+import { ACTION_CARD_ART_URLS } from './fx.js';
 import {
   ACTION_CARD_BACK_URL,
   COIN_VECTOR_URLS,
   ECONOMY_CARD_BACK_URL,
   renderCoinStackHtml,
 } from './tabletopFx.js';
-import { ASSET_COLORS, ASSET_NAMES, ASSET_SHORT, esc } from './utils.js';
+import { getLiveTimerValues } from './timerUi.js';
+import { ASSET_COLORS, ASSET_SHORT, esc, getAssetPrice } from './utils.js';
 
 const ASSET_KEYS = ['keuangan', 'konsumer', 'agrikultur', 'tambang', 'reksadana'];
+const SECTOR_IDS = ['keuangan', 'konsumer', 'agrikultur', 'tambang'];
 
 /**
  * Susun 5 kursi pemain di sekeliling meja:
@@ -64,8 +66,295 @@ function arrangeFivePlayerSeats(state) {
   return seats;
 }
 
+/**
+ * Panel konfirmasi aksi (Bidding/Beli, Konfirmasi Jual, Lanjut Minggu Selanjutnya)
+ * yang ditempatkan tepat di samping kursi/nickname pemain lokal!
+ */
+function renderMySeatConfirmDockHtml(state, uiDraft) {
+  const me = state.me;
+  if (!me || state.isHostViewer) return '';
+
+  const myPlayer = state.players.find((p) => p.id === me.id);
+
+  // FASE 0: PILIH KARTU URUTAN
+  if (state.phase === 'order_draw') {
+    return `
+      <div class="tt-seat-confirm-dock is-phase-order">
+        <span class="tt-dock-status ${me.hasPickedOrderCard ? 'is-done' : 'is-action'}">
+          ${me.hasPickedOrderCard ? '✓ Kartu urutanmu terpilih · Menunggu pemain lain' : '↑ Klik 1 kartu urutan tertutup di meja'}
+        </span>
+      </div>
+    `;
+  }
+
+  // FASE 1: BIDDING (KONFIRMASI BELI ANTRIAN)
+  if (state.phase === 'bidding') {
+    if (me.hasSubmittedBid) {
+      return `
+        <div class="tt-seat-confirm-dock is-phase-bidding">
+          <span class="tt-dock-status is-done">
+            ✓ Tawaran terkunci (${me.myBid} koin) · Menunggu lawan...
+          </span>
+        </div>
+      `;
+    }
+
+    const minBid = me.canBidZeroEmergency ? 0 : 1;
+    const maxBid = me.coins;
+    const needsDebt = maxBid < 1 && !me.canBidZeroEmergency;
+
+    if (needsDebt) {
+      return `
+        <div class="tt-seat-confirm-dock is-phase-bidding is-warn">
+          <span class="tt-dock-note is-danger">Koinmu 0 — butuh Utang (+10) untuk bidding</span>
+          <button id="btn-bid-take-debt" class="btn btn-gold btn-sm" type="button">
+            + Ambil Utang (+10)
+          </button>
+        </div>
+      `;
+    }
+
+    const currentVal = Math.max(minBid, Math.min(maxBid, uiDraft?.bidAmount ?? minBid));
+    const presets = [1, 2, 5, 10].filter((v) => v >= minBid && v <= maxBid);
+    if (presets.length < 3) {
+      for (const extra of [3, 4]) {
+        if (extra >= minBid && extra <= maxBid && !presets.includes(extra)) {
+          presets.push(extra);
+        }
+      }
+      presets.sort((a, b) => a - b);
+    }
+
+    return `
+      <div class="tt-seat-confirm-dock is-phase-bidding">
+        <div class="tt-dock-bid-controls">
+          <div class="stepper is-compact-stepper">
+            <button id="btn-bid-minus" type="button" ${currentVal <= minBid ? 'disabled' : ''}>−</button>
+            <input id="input-bid-amount" type="number" min="${minBid}" max="${maxBid}" step="1" value="${currentVal}" aria-label="Jumlah koin tawaran" />
+            <button id="btn-bid-plus" type="button" ${currentVal >= maxBid ? 'disabled' : ''}>+</button>
+          </div>
+          <div class="quick-chips tt-dock-chips">
+            ${presets
+              .map((v) => {
+                const coinSvg = COIN_VECTOR_URLS[v];
+                return `
+                  <button
+                    type="button"
+                    class="btn btn-sm ${currentVal === v ? 'btn-primary' : 'btn-secondary'} btn-bid-preset"
+                    data-val="${v}"
+                  >
+                    ${coinSvg ? `<img src="${coinSvg}" alt="" width="15" height="15" class="coin-chip-mini" />` : ''}
+                    <span>${v}</span>
+                  </button>
+                `;
+              })
+              .join('')}
+          </div>
+          <button id="btn-submit-bid" class="btn btn-primary btn-sm tt-dock-primary-btn" type="button">
+            Kunci Tawaran (${currentVal} Koin)
+          </button>
+        </div>
+        <span class="tt-dock-balance">Sisa saldo: <strong>${me.coins - currentVal}</strong></span>
+      </div>
+    `;
+  }
+
+  // FASE 2: BURSA / AKSI (GILIRAN BELI / AMBIL KARTU)
+  if (state.phase === 'action') {
+    const isMyTurn = state.activePlayerId === me.id;
+    const activePlayer = state.players.find((p) => p.id === state.activePlayerId);
+    return `
+      <div class="tt-seat-confirm-dock is-phase-action">
+        ${
+          isMyTurn
+            ? `<span class="tt-dock-status is-turn">★ Giliranmu! Klik 1 kartu di meja untuk Simpan / Aksi</span>`
+            : me.isSkippedThisActionPhase
+            ? `<span class="tt-dock-status is-skip">Skip (Quickbuy) · Giliran ${esc(activePlayer?.name ?? '-')}</span>`
+            : `<span class="tt-dock-status is-wait">Menunggu giliran ${esc(activePlayer?.name ?? '-')}...</span>`
+        }
+      </div>
+    `;
+  }
+
+  // FASE 3: FASE JUAL (KONFIRMASI JUAL)
+  if (state.phase === 'sell') {
+    if (me.hasConfirmedSell) {
+      return `
+        <div class="tt-seat-confirm-dock is-phase-sell">
+          <span class="tt-dock-status is-done">
+            ✓ Keputusan Jual dikonfirmasi · Menunggu lawan...
+          </span>
+        </div>
+      `;
+    }
+
+    const sellableSectors = SECTOR_IDS.filter((s) => (myPlayer?.shares?.[s] ?? 0) > 0);
+    let totalRevenue = 0;
+    let totalQty = 0;
+    for (const s of sellableSectors) {
+      const q = Math.min(myPlayer?.shares?.[s] ?? 0, uiDraft?.sellOrders?.[s] ?? 0);
+      totalQty += q;
+      totalRevenue += q * getAssetPrice(state, s);
+    }
+
+    const btnText =
+      sellableSectors.length === 0
+        ? 'Lanjut ke Fase Ekonomi'
+        : totalRevenue > 0
+        ? `Konfirmasi Jual (+${totalRevenue} Koin)`
+        : 'Tahan Semua Saham';
+
+    return `
+      <div class="tt-seat-confirm-dock is-phase-sell">
+        ${
+          sellableSectors.length > 0
+            ? `<span class="tt-dock-balance">Jual <strong>${totalQty} lbr</strong> · <strong style="color:#6b4508;">+${totalRevenue} Koin</strong></span>`
+            : `<span class="tt-dock-balance">Tidak ada saham sektor untuk dijual</span>`
+        }
+        <button id="btn-confirm-sell" class="btn btn-primary btn-sm tt-dock-primary-btn" type="button">
+          ${esc(btnText)}
+        </button>
+      </div>
+    `;
+  }
+
+  // FASE 4: EKONOMI (KONFIRMASI LANJUT MINGGU SELANJUTNYA)
+  if (state.phase === 'economy' && state.lastEconomySummary) {
+    const summary = state.lastEconomySummary;
+    const amReady = summary.readyPlayerIds.includes(me.id);
+    const isFinalWeek = state.week >= state.maxWeeks;
+    const liveTimer = getLiveTimerValues();
+    const econLocked = liveTimer.active && liveTimer.readLockSec > 0;
+    const readyLabel = amReady
+      ? 'Sudah Siap ✓ (Menunggu lawan)'
+      : isFinalWeek
+      ? 'Lihat Klasemen Akhir'
+      : `Lanjut Minggu ${state.week + 1}`;
+    const forceLabel = isFinalWeek
+      ? 'Host: Hitung Skor'
+      : `Host: Mulai M${state.week + 1}`;
+
+    return `
+      <div class="tt-seat-confirm-dock is-phase-economy">
+        <button
+          id="btn-economy-ready"
+          class="btn btn-primary btn-sm tt-dock-primary-btn"
+          type="button"
+          data-econ-lock-btn="1"
+          data-ready-label="${esc(readyLabel)}"
+          data-force-disabled="${amReady ? 'true' : 'false'}"
+          ${amReady || econLocked ? 'disabled' : ''}
+        >
+          ${econLocked ? `Baca Efek Kartu (${liveTimer.readLockSec} dtk)` : esc(readyLabel)}
+        </button>
+        ${
+          me.isHost
+            ? `
+            <button
+              id="btn-economy-force"
+              class="btn btn-secondary btn-sm"
+              type="button"
+              data-econ-lock-btn="1"
+              data-ready-label="${esc(forceLabel)}"
+              data-force-disabled="false"
+              ${econLocked ? 'disabled' : ''}
+            >
+              ${econLocked ? `Kunci (${liveTimer.readLockSec} dtk)` : esc(forceLabel)}
+            </button>
+          `
+            : ''
+        }
+      </div>
+    `;
+  }
+
+  // GAME OVER
+  if (state.phase === 'game_over') {
+    return `
+      <div class="tt-seat-confirm-dock is-phase-gameover">
+        ${
+          me.isHost
+            ? `<button id="btn-seat-restart-lobby" class="btn btn-primary btn-sm" type="button">Main Lagi (Lobby)</button>`
+            : ''
+        }
+        <button id="btn-seat-leave-room" class="btn btn-secondary btn-sm" type="button">Keluar Room</button>
+      </div>
+    `;
+  }
+
+  return '';
+}
+
+function bindMySeatConfirmDockEvents(container, state, uiDraft, handlers) {
+  if (!container || !state?.me || !handlers) return;
+
+  if (state.phase === 'bidding') {
+    const me = state.me;
+    const minBid = me.canBidZeroEmergency ? 0 : 1;
+    const maxBid = me.coins;
+    const updateVal = (next) => {
+      const clamped = Math.max(minBid, Math.min(maxBid, Math.floor(Number(next) || minBid)));
+      if (uiDraft) uiDraft.bidAmount = clamped;
+      handlers.onRerender?.();
+    };
+
+    container.querySelector('#btn-bid-take-debt')?.addEventListener('click', () => {
+      handlers.onTakeDebt?.();
+    });
+    container.querySelector('#btn-bid-minus')?.addEventListener('click', () => {
+      updateVal((uiDraft?.bidAmount ?? minBid) - 1);
+    });
+    container.querySelector('#btn-bid-plus')?.addEventListener('click', () => {
+      updateVal((uiDraft?.bidAmount ?? minBid) + 1);
+    });
+    container.querySelector('#input-bid-amount')?.addEventListener('change', (e) => {
+      updateVal(e.target.value);
+    });
+    container.querySelectorAll('.btn-bid-preset').forEach((btn) => {
+      btn.addEventListener('click', () => updateVal(btn.getAttribute('data-val')));
+    });
+    container.querySelector('#btn-submit-bid')?.addEventListener('click', () => {
+      const val = Math.max(minBid, Math.min(maxBid, Math.floor(uiDraft?.bidAmount ?? minBid)));
+      handlers.onSubmitBid?.(val);
+    });
+    return;
+  }
+
+  if (state.phase === 'sell') {
+    container.querySelector('#btn-confirm-sell')?.addEventListener('click', () => {
+      const cleanOrders = {};
+      for (const s of SECTOR_IDS) {
+        if ((uiDraft?.sellOrders?.[s] ?? 0) > 0) {
+          cleanOrders[s] = uiDraft.sellOrders[s];
+        }
+      }
+      handlers.onSubmitSell?.(cleanOrders);
+    });
+    return;
+  }
+
+  if (state.phase === 'economy') {
+    container.querySelector('#btn-economy-ready')?.addEventListener('click', () => {
+      handlers.onConfirmEconomy?.(false);
+    });
+    container.querySelector('#btn-economy-force')?.addEventListener('click', () => {
+      handlers.onConfirmEconomy?.(true);
+    });
+    return;
+  }
+
+  if (state.phase === 'game_over') {
+    container.querySelector('#btn-seat-restart-lobby')?.addEventListener('click', () => {
+      handlers.onRestartLobby?.();
+    });
+    container.querySelector('#btn-seat-leave-room')?.addEventListener('click', () => {
+      handlers.onLeaveRoom?.();
+    });
+  }
+}
+
 function renderPlayerSeatHtml(player, seatNumber, state, options = {}) {
-  const { hideMyCoins = false, isJudgeView = false } = options;
+  const { hideMyCoins = false, isJudgeView = false, uiDraft = null } = options;
 
   if (!player) {
     return `
@@ -91,16 +380,22 @@ function renderPlayerSeatHtml(player, seatNumber, state, options = {}) {
     statusChip = '<span class="tt-status-pill is-turn">GILIRAN</span>';
   } else if (state.phase === 'order_draw') {
     statusChip = player.hasPickedOrderCard
-      ? '<span class="tt-status-pill is-ready">Sudah Pilih</span>'
+      ? '<span class="tt-status-pill is-ready">Sudah Pilih ✓</span>'
       : '<span class="tt-status-pill is-wait">Memilih...</span>';
   } else if (state.phase === 'bidding') {
     statusChip = player.hasSubmittedBid
-      ? '<span class="tt-status-pill is-ready">Bid Siap</span>'
+      ? '<span class="tt-status-pill is-ready">Bid Siap ✓</span>'
       : '<span class="tt-status-pill is-wait">Bidding...</span>';
   } else if (state.phase === 'sell') {
     statusChip = player.hasConfirmedSell
-      ? '<span class="tt-status-pill is-ready">Siap</span>'
-      : '<span class="tt-status-pill is-wait">Fase Jual</span>';
+      ? '<span class="tt-status-pill is-ready">Jual Siap ✓</span>'
+      : '<span class="tt-status-pill is-wait">Fase Jual...</span>';
+  } else if (state.phase === 'economy') {
+    const isEcoReady = Boolean(state.lastEconomySummary?.readyPlayerIds?.includes(player.id));
+    const nextLabel = state.week >= state.maxWeeks ? 'Siap Akhir ✓' : `Siap M${state.week + 1} ✓`;
+    statusChip = isEcoReady
+      ? `<span class="tt-status-pill is-ready">${nextLabel}</span>`
+      : '<span class="tt-status-pill is-wait">Menyimak...</span>';
   } else if (player.isSkippedThisActionPhase) {
     statusChip = '<span class="tt-status-pill is-skip">Skip (QB)</span>';
   }
@@ -113,7 +408,7 @@ function renderPlayerSeatHtml(player, seatNumber, state, options = {}) {
   const coinsHtml = canShowExactCoins
     ? `
       <div class="tt-seat-coins is-visible" title="${player.coins} Koin">
-        ${renderCoinStackHtml(player.coins, { size: isMe ? 24 : 20, maxIcons: isMe ? 6 : 4 })}
+        ${renderCoinStackHtml(player.coins, { size: isMe ? 22 : 20, maxIcons: isMe ? 5 : 4 })}
         <strong class="tt-coin-num">${player.coins}</strong>
       </div>
     `
@@ -131,6 +426,8 @@ function renderPlayerSeatHtml(player, seatNumber, state, options = {}) {
     )
     .join('');
 
+  const confirmDockHtml = isMe ? renderMySeatConfirmDockHtml(state, uiDraft) : '';
+
   return `
     <div
       class="tt-chair is-occupied ${isMe ? 'is-me-chair' : ''} ${isActive ? 'is-active-chair' : ''} ${player.isSkippedThisActionPhase ? 'is-skipped-chair' : ''}"
@@ -138,30 +435,34 @@ function renderPlayerSeatHtml(player, seatNumber, state, options = {}) {
       data-seat-player-id="${esc(player.id)}"
     >
       <div class="tt-chair-back" aria-hidden="true"></div>
-      <div class="tt-seat-card">
-        <div class="tt-seat-meta-row">
-          <span class="tt-rank-chip">${player.turnRank > 0 ? `#${player.turnRank}` : `K${seatNumber}`}</span>
-          ${statusChip || `<span class="tt-seat-num-inline">Kursi ${seatNumber}</span>`}
-        </div>
-        <div class="tt-seat-id">
-          <span class="avatar-circle tt-seat-avatar" style="background:${esc(player.avatarColor)}">${esc(initial)}</span>
-          <div class="tt-seat-name-wrap">
-            <div class="tt-seat-name" title="${esc(player.name)}">
-              ${esc(player.name)}
-              ${isMe ? '<span class="tt-you-tag">KAMU</span>' : ''}
+      <div class="tt-seat-card ${confirmDockHtml ? 'has-confirm-dock' : ''}">
+        <div class="tt-seat-profile-cluster">
+          <div class="tt-seat-meta-row">
+            <span class="tt-rank-chip">${player.turnRank > 0 ? `#${player.turnRank}` : `K${seatNumber}`}</span>
+            ${statusChip || `<span class="tt-seat-num-inline">Kursi ${seatNumber}</span>`}
+          </div>
+          <div class="tt-seat-id">
+            <span class="avatar-circle tt-seat-avatar" style="background:${esc(player.avatarColor)}">${esc(initial)}</span>
+            <div class="tt-seat-name-wrap">
+              <div class="tt-seat-name" title="${esc(player.name)}">
+                ${esc(player.name)}
+                ${isMe ? '<span class="tt-you-tag">KAMU</span>' : ''}
+              </div>
+              <div class="tt-seat-sub">
+                ${player.isHost ? 'Host · ' : ''}${player.isBot ? 'Bot · ' : ''}${player.debts > 0 ? `<span class="tt-debt-warn">Utang ${player.debts}/5</span>` : 'Utang 0'}
+              </div>
             </div>
-            <div class="tt-seat-sub">
-              ${player.isHost ? 'Host · ' : ''}${player.isBot ? 'Bot · ' : ''}${player.debts > 0 ? `<span class="tt-debt-warn">Utang ${player.debts}/5</span>` : 'Utang 0'}
+          </div>
+
+          <div class="tt-seat-bottom">
+            ${coinsHtml}
+            <div class="tt-seat-shares">
+              ${sharesHtml || '<span class="tt-no-shares">0 saham</span>'}
             </div>
           </div>
         </div>
 
-        <div class="tt-seat-bottom">
-          ${coinsHtml}
-          <div class="tt-seat-shares">
-            ${sharesHtml || '<span class="tt-no-shares">0 saham</span>'}
-          </div>
-        </div>
+        ${confirmDockHtml}
       </div>
     </div>
   `;
@@ -270,8 +571,7 @@ function renderBandarSeatHtml(state) {
 
 /**
  * Render bingkai Meja Kotak/Bulat dengan 6 Kursi (1 Bandar di atas + 5 Kursi Pemain di sekeliling meja).
- * Hanya merender/memperbarui slot kursi & stasiun Bandar, sambil menjaga `#price-board` dan `#phase-stage`
- * di tengah permukaan meja felt tetap utuh tanpa flicker!
+ * Menempatkan kontrol konfirmasi (Bidding/Beli, Jual, Lanjut Minggu) tepat di samping kursi pemain lokal!
  */
 export function renderSixSeatTabletopFrame(hosts, state, options = {}) {
   const {
@@ -297,6 +597,14 @@ export function renderSixSeatTabletopFrame(hosts, state, options = {}) {
     renderPlayerSeatHtml(seats[4], 5, state, options) +
     renderPlayerSeatHtml(seats[3], 4, state, options);
 
-  // Bawah tengah: Kursi 3 (Kursi Pemain Lokal / Kamu!)
+  // Bawah tengah: Kursi 3 (Kursi Pemain Lokal / Kamu + Dock Konfirmasi Aksi di sampingnya!)
   bottomSeatContainer.innerHTML = renderPlayerSeatHtml(seats[2], 3, state, options);
+  if (options.seatHandlers && state.me) {
+    bindMySeatConfirmDockEvents(
+      bottomSeatContainer,
+      state,
+      options.uiDraft,
+      options.seatHandlers
+    );
+  }
 }

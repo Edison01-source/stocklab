@@ -253,33 +253,45 @@ function renderMarketCardTile(state, card, actionsMeta, options = {}) {
 }
 
 /* ==================== FASE 1: BIDDING ==================== */
-function renderBiddingHtml(state, metadata, uiDraft) {
-  const me = state.me;
-  const minBid = me.canBidZeroEmergency ? 0 : 1;
-  const maxBid = me.coins;
-  const needsDebt = maxBid < 1 && !me.canBidZeroEmergency;
-  const currentVal = Math.max(minBid, Math.min(maxBid, uiDraft.bidAmount));
-  const actionsMeta = metadata?.actions ?? {};
-  const gridCols = getMarketGridCols(state.marketCards.length);
-
-  const presets = [1, 2, 5, 10].filter((v) => v >= minBid && v <= maxBid);
-  if (presets.length < 3) {
-    for (const extra of [3, 4]) {
-      if (extra >= minBid && extra <= maxBid && !presets.includes(extra)) {
-        presets.push(extra);
-      }
-    }
-    presets.sort((a, b) => a - b);
-  }
+function renderStaticMarketGridHtml(state, actionsMeta, options = {}) {
+  const { interactive = false, footerText = 'Terbuka di Bursa' } = options;
+  const totalSlots = Math.max((state.players?.length ?? 3) * 2, state.marketCards.length);
+  const gridCols = getMarketGridCols(totalSlots);
+  const emptyCount = Math.max(0, totalSlots - state.marketCards.length);
 
   return `
-    <div class="surface-card stage-card tabletop-one-screen-card">
+    <div class="market-cards-grid is-static-grid cols-${gridCols}" data-cols="${gridCols}">
+      ${state.marketCards
+        .map((card) =>
+          renderMarketCardTile(state, card, actionsMeta, {
+            interactive,
+            footerText,
+          })
+        )
+        .join('')}
+      ${Array.from({ length: emptyCount }, () => `
+        <div class="market-card-slot-empty" aria-hidden="true">
+          <span class="market-slot-dot">SL</span>
+          <span class="market-slot-text">Terambil</span>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+function renderBiddingHtml(state, metadata) {
+  const me = state.me;
+  const minBid = me.canBidZeroEmergency ? 0 : 1;
+  const actionsMeta = metadata?.actions ?? {};
+
+  return `
+    <div class="surface-card stage-card tabletop-one-screen-card is-static-stage">
       <div class="tabletop-top-row">
         <div class="tabletop-title-group">
           <h2>Fase 1 · Bidding &amp; Meja Bursa · M${state.week}</h2>
           <span class="tag tag-gold">Min Bid ${minBid}</span>
           <span class="tag tag-emerald">${state.marketCards.length} Kartu Terbuka</span>
-          <span class="muted-text tabletop-hint-inline">Kartu ditarik dari Deck Aksi (biru muda) sebelum Bidding</span>
+          <span class="muted-text tabletop-hint-inline">Atur &amp; kunci tawaran di samping kursimu di bawah ↓</span>
         </div>
 
         <div class="bid-status-inline">
@@ -308,103 +320,16 @@ function renderBiddingHtml(state, metadata, uiDraft) {
           : ''
       }
 
-      ${
-        me.hasSubmittedBid
-          ? `
-          <div class="turn-banner is-my-turn is-compact-banner">
-            <strong>Tawaran rahasiamu (${me.myBid} koin) sudah terkunci!</strong>
-            <span style="font-size:0.8rem; opacity:0.9;">Menunggu pemain lain mengunci tawaran...</span>
-          </div>
-        `
-          : needsDebt
-          ? `
-          <div class="bid-compact-bar is-debt-warn">
-            <span style="color:var(--red); font-weight:700; font-size:0.84rem;">
-              Koinmu 0! Ambil 1 Utang (+10 koin, tagihan akhir 13) untuk bidding.
-            </span>
-            <button id="btn-bid-take-debt" class="btn btn-gold btn-sm" type="button">
-              + Ambil Utang (+10 Koin)
-            </button>
-          </div>
-        `
-          : `
-          <div class="bid-compact-bar">
-            <div class="stepper is-compact-stepper">
-              <button id="btn-bid-minus" type="button" ${currentVal <= minBid ? 'disabled' : ''}>−</button>
-              <input id="input-bid-amount" type="number" min="${minBid}" max="${maxBid}" step="1" value="${currentVal}" />
-              <button id="btn-bid-plus" type="button" ${currentVal >= maxBid ? 'disabled' : ''}>+</button>
-            </div>
-
-            <div class="quick-chips">
-              ${presets
-                .map((v) => {
-                  const coinSvg = COIN_VECTOR_URLS[v];
-                  return `
-                  <button
-                    type="button"
-                    class="btn btn-sm ${currentVal === v ? 'btn-primary' : 'btn-secondary'} btn-bid-preset"
-                    data-val="${v}"
-                  >
-                    ${coinSvg ? `<img src="${coinSvg}" alt="" width="16" height="16" class="coin-chip-mini" />` : ''}
-                    <span>${v}</span>
-                  </button>
-                `;
-                })
-                .join('')}
-            </div>
-
-            <button id="btn-submit-bid" class="btn btn-primary btn-sm" type="button">
-              Kunci Tawaran (${currentVal} Koin)
-            </button>
-
-            <span class="muted-text" style="font-size:0.76rem; margin-left:auto;">
-              Saldo: <strong>${me.coins}</strong> → <strong>${me.coins - currentVal}</strong>
-            </span>
-          </div>
-        `
-      }
-
-      <div class="market-cards-grid cols-${gridCols}" data-cols="${gridCols}">
-        ${state.marketCards
-          .map((card) =>
-            renderMarketCardTile(state, card, actionsMeta, {
-              interactive: false,
-              footerText: 'Dipilih setelah Bidding',
-            })
-          )
-          .join('')}
-      </div>
+      ${renderStaticMarketGridHtml(state, actionsMeta, {
+        interactive: false,
+        footerText: 'Dipilih setelah Bidding',
+      })}
     </div>
   `;
 }
 
-function bindBiddingEvents(container, state, uiDraft, handlers) {
-  const me = state.me;
-  const minBid = me.canBidZeroEmergency ? 0 : 1;
-  const maxBid = me.coins;
-
-  const updateVal = (next) => {
-    const clamped = Math.max(minBid, Math.min(maxBid, Math.floor(Number(next) || minBid)));
-    uiDraft.bidAmount = clamped;
-    handlers.onRerender();
-  };
-
-  container.querySelector('#btn-bid-take-debt')?.addEventListener('click', handlers.onTakeDebt);
-  container.querySelector('#btn-bid-minus')?.addEventListener('click', () => updateVal(uiDraft.bidAmount - 1));
-  container.querySelector('#btn-bid-plus')?.addEventListener('click', () => updateVal(uiDraft.bidAmount + 1));
-
-  container.querySelector('#input-bid-amount')?.addEventListener('change', (e) => {
-    updateVal(e.target.value);
-  });
-
-  container.querySelectorAll('.btn-bid-preset').forEach((btn) => {
-    btn.addEventListener('click', () => updateVal(btn.getAttribute('data-val')));
-  });
-
-  container.querySelector('#btn-submit-bid')?.addEventListener('click', () => {
-    const val = Math.max(minBid, Math.min(maxBid, Math.floor(uiDraft.bidAmount)));
-    handlers.onSubmitBid(val);
-  });
+function bindBiddingEvents() {
+  // Kontrol bidding kini terikat langsung di samping kursi pemain (#tt-seat-bottom)
 }
 
 /* ==================== FASE 2: BURSA / AKSI ==================== */
@@ -413,10 +338,9 @@ function renderActionStageHtml(state, metadata) {
   const isMyTurn = state.activePlayerId === me.id;
   const activePlayer = state.players.find((p) => p.id === state.activePlayerId);
   const actionsMeta = metadata?.actions ?? {};
-  const gridCols = getMarketGridCols(state.marketCards.length);
 
   return `
-    <div class="surface-card stage-card tabletop-one-screen-card">
+    <div class="surface-card stage-card tabletop-one-screen-card is-static-stage">
       <div class="tabletop-top-row">
         <div style="min-width:0;">
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
@@ -457,18 +381,10 @@ function renderActionStageHtml(state, metadata) {
         }
       </div>
 
-      <div class="market-cards-grid cols-${gridCols}" data-cols="${gridCols}">
-        ${state.marketCards
-          .map((card) =>
-            renderMarketCardTile(state, card, actionsMeta, {
-              interactive: isMyTurn,
-              footerText: isMyTurn
-                ? 'Pilih: Simpan / Aksi →'
-                : 'Terbuka di Bursa',
-            })
-          )
-          .join('')}
-      </div>
+      ${renderStaticMarketGridHtml(state, actionsMeta, {
+        interactive: isMyTurn,
+        footerText: isMyTurn ? 'Pilih: Simpan / Aksi →' : 'Terbuka di Bursa',
+      })}
     </div>
   `;
 }
@@ -1141,16 +1057,13 @@ function renderSellStageHtml(state, uiDraft) {
           ? `
           ${reksadanaLockedRow ? `<div class="sell-list" style="margin-bottom:12px;">${reksadanaLockedRow}</div>` : ''}
           <div class="modal-section">
-            <p class="muted-text" style="margin-bottom:12px;">
+            <p class="muted-text" style="margin-bottom:0;">
               ${
                 reksadanaOwned > 0
-                  ? 'Kamu hanya memiliki Reksadana (tidak dapat dijual di Fase Jual; cair otomatis di akhir permainan).'
-                  : 'Kamu belum memiliki saham sektor untuk dijual minggu ini.'
+                  ? 'Kamu hanya memiliki Reksadana (tidak dapat dijual di Fase Jual; cair otomatis di akhir permainan). Klik <strong>Lanjut ke Fase Ekonomi</strong> di samping kursimu di bawah ↓'
+                  : 'Kamu belum memiliki saham sektor untuk dijual minggu ini. Klik <strong>Lanjut ke Fase Ekonomi</strong> di samping kursimu di bawah ↓'
               }
             </p>
-            <button id="btn-confirm-sell" class="btn btn-primary" type="button">
-              Lanjut ke Fase Ekonomi
-            </button>
           </div>
         `
           : `
@@ -1187,16 +1100,16 @@ function renderSellStageHtml(state, uiDraft) {
             ${reksadanaLockedRow}
           </div>
 
-          <div class="sell-summary-bar">
+          <div class="sell-summary-bar is-dock-hint">
             <div>
-              <div style="font-size:0.82rem; color:var(--ink-secondary);">Estimasi Hasil Jual</div>
-              <div style="font-family:var(--font-mono); font-size:1.2rem; font-weight:700; color:#6b4508;">
+              <div style="font-size:0.78rem; color:var(--ink-secondary);">Estimasi Hasil Jual</div>
+              <div style="font-family:var(--font-mono); font-size:1.05rem; font-weight:700; color:#6b4508;">
                 +${totalRevenue} Koin
               </div>
             </div>
-            <button id="btn-confirm-sell" class="btn btn-primary" type="button">
-              ${totalRevenue > 0 ? `Konfirmasi Jual (+${totalRevenue} Koin)` : 'Tahan Semua Saham (Tidak Jual)'}
-            </button>
+            <span class="muted-text" style="font-size:0.8rem;">
+              Klik <strong>${totalRevenue > 0 ? 'Konfirmasi Jual' : 'Tahan Semua Saham'}</strong> di samping kursimu di bawah ↓
+            </span>
           </div>
         `
       }
@@ -1862,35 +1775,8 @@ function renderEconomyStageHtml(state) {
 
       ${renderEconomySequentialBodyHtml(state, { viewerPlayerId: me.id })}
 
-      <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:12px;">
-        <button
-          id="btn-economy-ready"
-          class="btn btn-primary"
-          type="button"
-          data-econ-lock-btn="1"
-          data-ready-label="${esc(readyLabel)}"
-          data-force-disabled="${amReady ? 'true' : 'false'}"
-          ${amReady || econLocked ? 'disabled' : ''}
-        >
-          ${econLocked ? `Simak Efek Kartu (${liveTimer.readLockSec} dtk)` : esc(readyLabel)}
-        </button>
-        ${
-          me.isHost
-            ? `
-            <button
-              id="btn-economy-force"
-              class="btn btn-secondary"
-              type="button"
-              data-econ-lock-btn="1"
-              data-ready-label="${esc(forceLabel)}"
-              data-force-disabled="false"
-              ${econLocked ? 'disabled' : ''}
-            >
-              ${econLocked ? `Simak Efek Kartu (${liveTimer.readLockSec} dtk)` : esc(forceLabel)}
-            </button>
-          `
-            : ''
-        }
+      <div class="eco-dock-pointer muted-text">
+        Klik <strong>${isFinalWeek ? 'Lihat Klasemen Akhir' : `Lanjut Minggu ${state.week + 1}`}</strong> di samping kursimu di bawah ↓
       </div>
     </div>
   `;
@@ -1898,12 +1784,6 @@ function renderEconomyStageHtml(state) {
 
 function bindEconomyStageEvents(container, handlers) {
   bindEconomyPlaybackControls(container, handlers);
-  container.querySelector('#btn-economy-ready')?.addEventListener('click', () => {
-    handlers.onConfirmEconomy(false);
-  });
-  container.querySelector('#btn-economy-force')?.addEventListener('click', () => {
-    handlers.onConfirmEconomy(true);
-  });
 }
 
 /* ==================== GAME OVER ==================== */
