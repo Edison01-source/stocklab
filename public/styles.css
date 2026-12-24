@@ -1270,38 +1270,40 @@ select:focus {
 .side-column {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 11px;
 }
 
 .players-panel,
 .log-panel {
-  padding: 16px;
+  padding: 12px 13px;
 }
 
 .panel-title-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 12px;
+  margin-bottom: 9px;
 }
 
 .panel-title-row h3 {
-  font-size: 1rem;
+  font-size: 0.96rem;
 }
 
 .player-cards-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
 }
 
 .player-tile {
-  padding: 11px 12px;
+  padding: 6px 9px;
   border-radius: var(--radius-sm);
   background: var(--surface-elevated);
   border: 1px solid var(--border-subtle);
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
 }
 
@@ -1314,27 +1316,84 @@ select:focus {
   background: #fbf8ef;
 }
 
-.player-tile-top {
+.player-tile-left {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 7px;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
-.player-name-wrap {
+.player-avatar-sm {
+  width: 24px;
+  height: 24px;
+  font-size: 0.72rem;
+}
+
+.player-identity {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.player-name-line {
+  font-weight: 700;
+  font-size: 0.84rem;
+  line-height: 1.18;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.player-meta-line {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.player-meta-line .tag {
+  font-size: 0.65rem;
+  padding: 1px 6px;
+  line-height: 1.25;
+}
+
+.player-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.player-meta-pill.is-coin {
+  background: var(--gold-soft);
+  color: #7c520d;
+  font-family: var(--font-mono);
+}
+
+.player-meta-pill.is-secret {
+  background: var(--surface-muted);
+  color: var(--ink-muted);
+}
+
+.player-meta-pill.is-debt {
+  background: var(--red-soft);
+  color: var(--red);
+  font-family: var(--font-mono);
 }
 
 .rank-badge {
   font-family: var(--font-mono);
   font-weight: 700;
-  font-size: 0.78rem;
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
+  font-size: 0.72rem;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
   background: var(--surface-muted);
   display: inline-flex;
   align-items: center;
@@ -1345,16 +1404,32 @@ select:focus {
 .shares-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 4px;
+}
+
+.player-tile-shares {
+  justify-content: flex-end;
+  align-items: center;
+  flex: 0 1 auto;
+  max-width: 58%;
+  min-width: 0;
+}
+
+.player-no-shares {
+  font-size: 0.7rem;
+  color: var(--ink-muted);
+  white-space: nowrap;
 }
 
 .share-chip {
   font-family: var(--font-mono);
-  font-size: 0.74rem;
+  font-size: 0.69rem;
   font-weight: 700;
-  padding: 2px 7px;
+  padding: 2px 6px;
   border-radius: 5px;
   color: #ffffff;
+  line-height: 1.25;
+  white-space: nowrap;
 }
 
 /* Game Log */

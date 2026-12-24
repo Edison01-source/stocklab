@@ -379,51 +379,45 @@ export function renderPlayersPanel(container, state) {
           const shareEntries = Object.entries(p.shares).filter(([, count]) => count > 0);
           const coinText =
             p.coins !== null
-              ? `<span class="tag tag-gold">${p.coins} Koin</span>`
-              : '<span class="tag" title="Disembunyikan oleh server">Koin Rahasia</span>';
+              ? `<span class="player-meta-pill is-coin">${p.coins} Koin</span>`
+              : '<span class="player-meta-pill is-secret" title="Koin disembunyikan oleh server">Koin Rahasia</span>';
 
           const avatarInitial = p.name.replace(/^Bot\s+/i, '').slice(0, 1).toUpperCase() || '?';
-          const botLabel = p.isBot && !/^Bot\s+/i.test(p.name) ? '· Bot' : '';
+          const botLabel = p.isBot && !/^Bot\s+/i.test(p.name) ? ' · Bot' : '';
 
           return `
             <div class="player-tile ${isActive ? 'is-active' : ''} ${isMe ? 'is-me' : ''}">
-              <div class="player-tile-top">
-                <div class="player-name-wrap">
-                  <span class="rank-badge">#${p.turnRank}</span>
-                  <span class="avatar-circle" style="width:26px; height:26px; font-size:0.78rem; background:${esc(p.avatarColor)}">
-                    ${esc(avatarInitial)}
-                  </span>
-                  <div style="min-width:0;">
-                    <div style="font-weight:700; font-size:0.9rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-                      ${esc(p.name)} ${isMe ? '(Kamu)' : ''} ${botLabel}
-                    </div>
+              <div class="player-tile-left">
+                <span class="rank-badge">#${p.turnRank}</span>
+                <span class="avatar-circle player-avatar-sm" style="background:${esc(p.avatarColor)}">
+                  ${esc(avatarInitial)}
+                </span>
+                <div class="player-identity">
+                  <div class="player-name-line" title="${esc(p.name)}${isMe ? ' (Kamu)' : ''}${botLabel}">
+                    ${esc(p.name)}${isMe ? ' (Kamu)' : ''}${botLabel}
                   </div>
-                </div>
-                <div style="display:flex; gap:4px; align-items:center; flex-wrap:wrap; justify-content:flex-end;">
-                  ${statusBadge}
+                  <div class="player-meta-line">
+                    ${coinText}
+                    ${p.debts > 0 ? `<span class="player-meta-pill is-debt">Utang ${p.debts}</span>` : ''}
+                    ${statusBadge}
+                  </div>
                 </div>
               </div>
 
-              <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;">
-                <div class="shares-chips">
-                  ${
-                    shareEntries.length > 0
-                      ? shareEntries
-                          .map(
-                            ([asset, count]) => `
-                            <span class="share-chip" style="background:${ASSET_COLORS[asset]}">
-                              ${ASSET_SHORT[asset]} ${count}
-                            </span>
-                          `
-                          )
-                          .join('')
-                      : '<span class="muted-text" style="font-size:0.78rem;">Belum ada saham</span>'
-                  }
-                </div>
-                <div style="display:flex; gap:5px; align-items:center;">
-                  ${p.debts > 0 ? `<span class="tag tag-red">Utang ${p.debts}</span>` : ''}
-                  ${coinText}
-                </div>
+              <div class="shares-chips player-tile-shares">
+                ${
+                  shareEntries.length > 0
+                    ? shareEntries
+                        .map(
+                          ([asset, count]) => `
+                          <span class="share-chip" style="background:${ASSET_COLORS[asset]}">
+                            ${ASSET_SHORT[asset]} ${count}
+                          </span>
+                        `
+                        )
+                        .join('')
+                    : '<span class="player-no-shares">0 saham</span>'
+                }
               </div>
             </div>
           `;
