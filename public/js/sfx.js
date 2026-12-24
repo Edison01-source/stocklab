@@ -211,3 +211,46 @@ export function playVictoryFanfare() {
     });
   }
 }
+
+export function playCardDeal(delaySec = 0) {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  scheduleTone(ctx, {
+    startOffset: delaySec,
+    freq: 310,
+    endFreq: 690,
+    duration: 0.065,
+    type: 'triangle',
+    gain: 0.05,
+  });
+  scheduleTone(ctx, {
+    startOffset: delaySec + 0.025,
+    freq: 1180,
+    endFreq: 760,
+    duration: 0.045,
+    type: 'sine',
+    gain: 0.028,
+  });
+}
+
+export function playCoinClink(delaySec = 0) {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  scheduleTone(ctx, {
+    startOffset: delaySec,
+    freq: 2240,
+    endFreq: 2560,
+    duration: 0.08,
+    type: 'sine',
+    gain: 0.045,
+  });
+  scheduleTone(ctx, {
+    startOffset: delaySec + 0.045,
+    freq: 3120,
+    endFreq: 2940,
+    duration: 0.095,
+    type: 'triangle',
+    gain: 0.032,
+  });
+}
+

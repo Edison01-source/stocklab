@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 250" fill="none">
+  <defs>
+    <linearGradient id="eco_bg" x1="0" y1="0" x2="180" y2="250" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#64748B"/>
+      <stop offset="50%" stop-color="#475569"/>
+      <stop offset="100%" stop-color="#334155"/>
+    </linearGradient>
+    <pattern id="eco_grid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path d="M10 0 L20 10 L10 20 L0 10 Z" fill="none" stroke="#CBD5E1" stroke-opacity="0.14" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect x="2" y="2" width="176" height="246" rx="14" fill="url(#eco_bg)" stroke="#CBD5E1" stroke-width="3"/>
+  <rect x="11" y="11" width="158" height="228" rx="9" fill="url(#eco_grid)" stroke="#94A3B8" stroke-opacity="0.7" stroke-width="1.5"/>
+  <rect x="17" y="17" width="146" height="216" rx="6" stroke="#E2E8F0" stroke-opacity="0.32" stroke-width="1" stroke-dasharray="4 4"/>
+  <!-- Corner ornaments -->
+  <circle cx="26" cy="26" r="4" fill="#CBD5E1" fill-opacity="0.65"/>
+  <circle cx="154" cy="26" r="4" fill="#CBD5E1" fill-opacity="0.65"/>
+  <circle cx="26" cy="224" r="4" fill="#CBD5E1" fill-opacity="0.65"/>
+  <circle cx="154" cy="224" r="4" fill="#CBD5E1" fill-opacity="0.65"/>
+  <!-- Center emblem -->
+  <circle cx="90" cy="116" r="44" fill="#1E293B" fill-opacity="0.65" stroke="#E2E8F0" stroke-opacity="0.75" stroke-width="2"/>
+  <circle cx="90" cy="116" r="36" stroke="#94A3B8" stroke-opacity="0.55" stroke-width="1.2" stroke-dasharray="3 3"/>
+  <!-- Trend pulse vector -->
+  <path d="M62 126 L75 112 L86 121 L101 101 L117 109" stroke="#E2E8F0" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="117" cy="109" r="4.5" fill="#F8FAFC"/>
+  <rect x="44" y="176" width="92" height="24" rx="12" fill="#1E293B" fill-opacity="0.72" stroke="#CBD5E1" stroke-opacity="0.55" stroke-width="1.2"/>
+  <text x="90" y="192" text-anchor="middle" font-family="JetBrains Mono, monospace" font-weight="700" font-size="11" letter-spacing="1.8" fill="#F1F5F9">EKONOMI</text>
+  <text x="90" y="54" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="10.5" letter-spacing="2.4" fill="#E2E8F0" opacity="0.85">STOCKLAB</text>
+</svg>

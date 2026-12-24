@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 250" fill="none">
+  <defs>
+    <linearGradient id="act_bg" x1="0" y1="0" x2="180" y2="250" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7DD3FC"/>
+      <stop offset="48%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <pattern id="act_grid" width="22" height="22" patternUnits="userSpaceOnUse">
+      <path d="M11 0 L22 11 L11 22 L0 11 Z" fill="none" stroke="#F0F9FF" stroke-opacity="0.24" stroke-width="1.1"/>
+    </pattern>
+  </defs>
+  <rect x="2" y="2" width="176" height="246" rx="14" fill="url(#act_bg)" stroke="#E0F2FE" stroke-width="3"/>
+  <rect x="11" y="11" width="158" height="228" rx="9" fill="url(#act_grid)" stroke="#F0F9FF" stroke-opacity="0.75" stroke-width="1.6"/>
+  <rect x="17" y="17" width="146" height="216" rx="6" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="4 4"/>
+  <!-- Corner diamonds -->
+  <polygon points="26,21 31,26 26,31 21,26" fill="#F0F9FF" fill-opacity="0.88"/>
+  <polygon points="154,21 159,26 154,31 149,26" fill="#F0F9FF" fill-opacity="0.88"/>
+  <polygon points="26,219 31,224 26,229 21,224" fill="#F0F9FF" fill-opacity="0.88"/>
+  <polygon points="154,219 159,224 154,229 149,224" fill="#F0F9FF" fill-opacity="0.88"/>
+  <!-- Center crest -->
+  <circle cx="90" cy="116" r="44" fill="#0369A1" fill-opacity="0.7" stroke="#F0F9FF" stroke-opacity="0.9" stroke-width="2.2"/>
+  <circle cx="90" cy="116" r="35" stroke="#BAE6FD" stroke-opacity="0.75" stroke-width="1.2" stroke-dasharray="3 3"/>
+  <!-- Action spark icon -->
+  <path d="M94 90 L75 119 H89 L85 142 L106 112 H92 Z" fill="#F0F9FF" stroke="#E0F2FE" stroke-width="1.2" stroke-linejoin="round"/>
+  <rect x="36" y="176" width="108" height="24" rx="12" fill="#0369A1" fill-opacity="0.78" stroke="#E0F2FE" stroke-opacity="0.8" stroke-width="1.2"/>
+  <text x="90" y="192" text-anchor="middle" font-family="JetBrains Mono, monospace" font-weight="700" font-size="10.5" letter-spacing="1.5" fill="#F0F9FF">KARTU AKSI</text>
+  <text x="90" y="54" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="10.5" letter-spacing="2.4" fill="#FFFFFF" opacity="0.95">STOCKLAB</text>
+</svg>

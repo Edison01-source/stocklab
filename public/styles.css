@@ -5468,5 +5468,1386 @@ select:focus {
   }
 }
 
+/* ==========================================================================
+   6-SEAT BOARD-GAME TABLETOP (1 BANDAR + 5 PEMAIN), DECKS, VECTOR COINS & FX
+   ========================================================================== */
+
+.tabletop-main {
+  max-width: 1460px;
+}
+
+.tabletop-arena-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 6px 2px 8px;
+}
+
+/* ---------- SEAT 0: BANDAR / BANK STATION (TOP CENTER) ---------- */
+.tt-bandar-slot {
+  display: flex;
+  justify-content: center;
+  position: relative;
+  z-index: 3;
+}
+
+.tt-bandar-zone {
+  position: relative;
+  width: 100%;
+  max-width: 960px;
+  padding-top: 10px;
+}
+
+.tt-bandar-chair-back {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 240px;
+  height: 18px;
+  border-radius: 18px 18px 4px 4px;
+  background: linear-gradient(180deg, #7c4d2d 0%, #4e2d17 65%, #341c0d 100%);
+  border: 2px solid #9e6b43;
+  border-bottom: none;
+  box-shadow: 0 -2px 8px rgba(34, 18, 7, 0.22);
+}
+
+.tt-bandar-station {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(180px, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 6px 15px;
+  border-radius: 22px 22px 14px 14px;
+  background: linear-gradient(135deg, #27170d 0%, #3d2415 50%, #24140b 100%);
+  border: 2px solid #a87643;
+  box-shadow:
+    0 8px 20px rgba(20, 12, 6, 0.28),
+    inset 0 1px 0 rgba(255, 224, 166, 0.25);
+  color: #f8eed9;
+}
+
+.game-view .game-topbar {
+  padding: 7px 14px;
+  gap: 8px;
+}
+
+.game-view .game-topbar .wallet-strip,
+.game-view .game-topbar .topbar-actions {
+  gap: 6px;
+}
+
+.game-view .game-topbar .wallet-pill,
+.game-view .game-topbar .debt-pill {
+  padding: 4px 9px;
+  font-size: 0.78rem;
+}
+
+.game-view .game-topbar .btn-sm {
+  padding: 5px 9px;
+  font-size: 0.76rem;
+}
+
+.tt-station-label {
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: #e9c97b;
+  margin-bottom: 4px;
+}
+
+/* Bank Treasury 6-Denomination Vector Coins */
+.tt-bank-treasury {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 5px 10px 6px;
+  border-radius: 12px;
+  background: rgba(9, 44, 33, 0.72);
+  border: 1px solid rgba(217, 175, 86, 0.42);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+.tt-bank-coins-tray {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.tt-bank-denom-pile {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.45));
+  transition: transform 0.18s ease;
+}
+
+.tt-bank-denom-pile:hover {
+  transform: translateY(-2px) scale(1.14);
+}
+
+/* Bandar Center Crest */
+.tt-bandar-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.tt-bandar-crest {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #f3d27a 0%, #b88022 100%);
+  color: #24140a;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.86rem;
+  border: 2px solid #fff3cf;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  flex-shrink: 0;
+}
+
+.tt-bandar-title {
+  font-family: var(--font-display);
+  font-size: 0.88rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #fce8b2;
+  line-height: 1.1;
+}
+
+.tt-bandar-sub {
+  font-size: 0.7rem;
+  color: #d6c29d;
+}
+
+/* 3 Physical Card Piles beside Bandar: Economy (Gray), Action (Light Blue), Discard */
+.tt-dealer-piles {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.tt-deck-pile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.tt-card-stack-visual,
+.tt-discard-visual {
+  position: relative;
+  width: 38px;
+  height: 52px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.tt-deck-pile.is-economy-deck .tt-card-stack-visual.has-depth {
+  box-shadow:
+    2px 2px 0 #cbd5e1,
+    4px 4px 0 #64748b,
+    0 5px 10px rgba(0, 0, 0, 0.45);
+}
+
+.tt-deck-pile.is-action-deck .tt-card-stack-visual.has-depth {
+  box-shadow:
+    2px 2px 0 #bae6fd,
+    4px 4px 0 #0284c7,
+    0 5px 10px rgba(0, 0, 0, 0.45);
+}
+
+.tt-card-stack-visual.is-depleted {
+  opacity: 0.42;
+  border: 1.5px dashed rgba(255, 255, 255, 0.35);
+}
+
+.tt-pile-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 6px;
+  display: block;
+}
+
+.tt-discard-visual {
+  background: rgba(7, 36, 27, 0.65);
+  border: 1.5px dashed rgba(233, 201, 123, 0.45);
+}
+
+.tt-discard-visual.has-cards {
+  border-style: solid;
+  border-color: rgba(233, 201, 123, 0.72);
+  box-shadow:
+    -2px 2px 0 rgba(255, 255, 255, 0.22),
+    2px 3px 0 rgba(15, 23, 42, 0.45),
+    0 5px 10px rgba(0, 0, 0, 0.4);
+}
+
+.tt-discard-placeholder {
+  font-size: 0.56rem;
+  font-family: var(--font-mono);
+  color: rgba(246, 231, 193, 0.55);
+  text-transform: uppercase;
+}
+
+.tt-discard-top-card {
+  width: 100%;
+  height: 100%;
+  border-radius: 5px;
+  overflow: hidden;
+  border: 1.5px solid #e2e8f0;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  transform: rotate(-3deg);
+}
+
+.tt-discard-band {
+  font-size: 0.48rem;
+  font-weight: 700;
+  color: #ffffff;
+  text-align: center;
+  padding: 1px 2px;
+  line-height: 1.2;
+}
+
+.tt-discard-art {
+  width: 100%;
+  flex: 1;
+  object-fit: cover;
+  display: block;
+}
+
+.tt-pile-count {
+  position: absolute;
+  top: -6px;
+  right: -7px;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #102a22;
+  color: #fce8b2;
+  border: 1.5px solid #e5b84b;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.4);
+}
+
+.tt-pile-count.is-discard-count {
+  background: #3b1d2a;
+  border-color: #f472b6;
+  color: #fce7f3;
+}
+
+.tt-pile-label {
+  font-size: 0.62rem;
+  font-weight: 600;
+  color: #e4d5b7;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+/* ---------- MIDDLE ROW: SIDE CHAIRS + EMERALD FELT WOOD-RIMMED TABLE ---------- */
+.tt-middle-row {
+  display: grid;
+  grid-template-columns: 192px minmax(0, 1fr) 192px;
+  gap: 12px;
+  align-items: stretch;
+}
+
+.tt-side-seats {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+  gap: 12px;
+  padding: 6px 0;
+}
+
+.tt-felt-surface {
+  position: relative;
+  border-radius: 42px;
+  padding: 12px 14px;
+  background:
+    radial-gradient(ellipse at 50% 38%, #1d7458 0%, #11513d 56%, #0b3729 100%);
+  border: 9px solid #533019;
+  box-shadow:
+    0 18px 40px rgba(15, 28, 22, 0.28),
+    inset 0 0 0 2px #8a5732,
+    inset 0 0 36px rgba(4, 24, 17, 0.55);
+  overflow: visible;
+}
+
+.tt-felt-inner-ring {
+  position: absolute;
+  inset: 7px;
+  border-radius: 32px;
+  border: 1.5px solid rgba(235, 200, 118, 0.34);
+  pointer-events: none;
+}
+
+.tt-felt-center {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tt-felt-center .price-board {
+  margin-bottom: 0;
+}
+
+.tt-felt-center .stage-card {
+  background: rgba(254, 252, 248, 0.96);
+  border-color: rgba(232, 202, 134, 0.55);
+  box-shadow: 0 8px 24px rgba(4, 24, 17, 0.28);
+}
+
+/* ---------- 5 PLAYER CHAIRS (SEATS 1..5) ---------- */
+.tt-seat-bottom-slot {
+  display: flex;
+  justify-content: center;
+  position: relative;
+  z-index: 3;
+}
+
+.tt-chair {
+  position: relative;
+  transition: transform 0.2s ease;
+}
+
+.tt-side-seats.is-left .tt-chair {
+  padding-left: 11px;
+}
+
+.tt-side-seats.is-right .tt-chair {
+  padding-right: 11px;
+}
+
+.tt-seat-bottom-slot .tt-chair {
+  width: 100%;
+  max-width: 680px;
+  padding-bottom: 11px;
+}
+
+.tt-chair-back {
+  position: absolute;
+  background: linear-gradient(145deg, #754729 0%, #4b2b16 65%, #2f190b 100%);
+  border: 1.5px solid #9f6d46;
+  box-shadow: 0 4px 10px rgba(24, 13, 6, 0.25);
+}
+
+.tt-side-seats.is-left .tt-chair-back {
+  left: 0;
+  top: 14px;
+  bottom: 14px;
+  width: 13px;
+  border-radius: 12px 3px 3px 12px;
+  border-right: none;
+}
+
+.tt-side-seats.is-right .tt-chair-back {
+  right: 0;
+  top: 14px;
+  bottom: 14px;
+  width: 13px;
+  border-radius: 3px 12px 12px 3px;
+  border-left: none;
+}
+
+.tt-seat-bottom-slot .tt-chair-back {
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  width: 240px;
+  height: 14px;
+  border-radius: 4px 4px 16px 16px;
+  border-top: none;
+}
+
+.tt-seat-card {
+  position: relative;
+  border-radius: 14px;
+  padding: 9px 10px;
+  background: linear-gradient(180deg, #fffdf9 0%, #f5f0e4 100%);
+  border: 1.5px solid #d4cbb8;
+  box-shadow: 0 5px 14px rgba(20, 37, 31, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.tt-seat-bottom-slot .tt-seat-card {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 16px;
+  gap: 14px;
+}
+
+.tt-chair.is-empty .tt-seat-card {
+  background: rgba(246, 242, 232, 0.72);
+  border-style: dashed;
+  border-color: #c8bfa9;
+  align-items: center;
+  justify-content: center;
+  min-height: 76px;
+  text-align: center;
+  box-shadow: none;
+}
+
+.tt-seat-num {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.tt-empty-label {
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+  font-style: italic;
+}
+
+.tt-chair.is-me-chair .tt-seat-card {
+  border-color: #0f5c46;
+  background: linear-gradient(180deg, #ffffff 0%, #ebf7f2 100%);
+  box-shadow:
+    0 6px 18px rgba(15, 92, 70, 0.18),
+    0 0 0 2px rgba(15, 92, 70, 0.16);
+}
+
+.tt-chair.is-active-chair .tt-seat-card {
+  border-color: #d99f2e;
+  box-shadow:
+    0 0 0 3px rgba(217, 159, 46, 0.34),
+    0 8px 20px rgba(180, 120, 18, 0.24);
+}
+
+.tt-chair.is-skipped-chair .tt-seat-card {
+  opacity: 0.78;
+}
+
+.tt-seat-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.tt-seat-bottom-slot .tt-seat-meta-row {
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.tt-seat-num-inline {
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+  text-transform: uppercase;
+}
+
+.tt-seat-id {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.tt-rank-chip {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 2px 5px;
+  border-radius: 6px;
+  background: #14251f;
+  color: #f6e3aa;
+  flex-shrink: 0;
+}
+
+.tt-seat-avatar {
+  width: 26px;
+  height: 26px;
+  font-size: 0.76rem;
+  flex-shrink: 0;
+}
+
+.tt-seat-name-wrap {
+  min-width: 0;
+}
+
+.tt-seat-name {
+  font-weight: 700;
+  font-size: 0.8rem;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tt-you-tag {
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #0f5c46;
+  color: #ffffff;
+}
+
+.tt-seat-sub {
+  font-size: 0.68rem;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tt-debt-warn {
+  color: var(--red);
+  font-weight: 700;
+}
+
+.tt-status-pill {
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tt-status-pill.is-turn {
+  background: #d99f2e;
+  color: #1f1404;
+  animation: pulse-badge 1.2s ease-in-out infinite;
+}
+
+.tt-status-pill.is-ready {
+  background: #def4ea;
+  color: #0c5640;
+}
+
+.tt-status-pill.is-wait {
+  background: #f5ebd4;
+  color: #78500b;
+}
+
+.tt-status-pill.is-skip {
+  background: #ede9fe;
+  color: #5b21b6;
+}
+
+@keyframes pulse-badge {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.06); }
+}
+
+.tt-seat-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tt-seat-bottom-slot .tt-seat-bottom {
+  flex-wrap: nowrap;
+  gap: 12px;
+}
+
+.tt-seat-coins {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.tt-seat-coins.is-visible {
+  background: #fbf3de;
+  border: 1px solid #dec17b;
+  color: #6b4508;
+}
+
+.tt-seat-coins.is-secret {
+  background: #eef1f4;
+  border: 1px solid #d5dce3;
+  color: #52616f;
+  font-size: 0.7rem;
+}
+
+.tt-secret-coin-blur {
+  opacity: 0.58;
+  filter: grayscale(0.4);
+}
+
+.tt-seat-shares {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+
+.tt-share-mini {
+  font-size: 0.64rem !important;
+  padding: 1px 5px !important;
+}
+
+.tt-no-shares {
+  font-size: 0.68rem;
+  color: var(--ink-muted);
+}
+
+/* Vector Coin Stack */
+.coin-vector-stack {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+}
+
+.coin-vector-stack.is-overlapped .coin-vector-chip + .coin-vector-chip {
+  margin-left: -9px;
+}
+
+.coin-vector-chip {
+  display: block;
+  border-radius: 50%;
+  filter: drop-shadow(0 1px 2px rgba(24, 15, 4, 0.32));
+}
+
+.coin-stack-zero {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #e2e8f0;
+  color: #64748b;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.coin-chip-mini {
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 3px;
+}
+
+.btn-bid-preset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+/* Below-table summary panels (Portfolio + Logs) */
+.tabletop-below-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.tabletop-below-row .log-list {
+  max-height: 240px;
+}
+
+/* ---------- 6-CARD GRAY ECONOMY STACK UNDER EACH SECTOR ---------- */
+.sector-eco-stack {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  background: linear-gradient(180deg, #f1f5f9 0%, #e2e8f0 100%);
+  border-top: 1px solid #cbd5e1;
+  transition: background-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.sector-eco-stack.is-compact {
+  padding: 4px 7px;
+  min-height: 34px;
+}
+
+.sector-eco-stack.is-reksadana-link {
+  background: linear-gradient(180deg, #f5f3ec 0%, #ebe6d7 100%);
+  border-top-color: #d6ceb8;
+  justify-content: space-between;
+}
+
+.sector-eco-stack.is-empty {
+  opacity: 0.72;
+}
+
+.sector-eco-stack-cards {
+  position: relative;
+  width: 40px;
+  height: 28px;
+  flex-shrink: 0;
+}
+
+.sector-eco-stack.is-compact .sector-eco-stack-cards {
+  width: 34px;
+  height: 24px;
+}
+
+.sector-eco-mini-card {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 20px;
+  height: 26px;
+  border-radius: 3px;
+  border: 1px solid #64748b;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.35);
+  object-fit: cover;
+  display: block;
+}
+
+.sector-eco-stack.is-compact .sector-eco-mini-card {
+  width: 17px;
+  height: 22px;
+}
+
+.sector-eco-mini-empty {
+  width: 19px;
+  height: 24px;
+  border-radius: 3px;
+  border: 1.5px dashed #94a3b8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  color: #64748b;
+}
+
+.sector-eco-stack-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+}
+
+.sector-eco-stack-title {
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: #475569;
+  white-space: nowrap;
+}
+
+.sector-eco-stack-count {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #334155;
+  color: #f8fafc;
+}
+
+.sector-eco-stack.is-reksadana-link .sector-eco-stack-count {
+  background: #4b5563;
+}
+
+/* ---------- GRAY ECONOMY CARD BACK ON ECONOMY STAGE ---------- */
+.eco-flip-back.is-gray-economy-back {
+  border-color: #94a3b8;
+  background-color: #475569;
+  background-size: cover;
+  background-position: center;
+}
+
+.eco-flip-back.is-gray-economy-back .eco-flip-back-label {
+  background: rgba(15, 23, 42, 0.86);
+  color: #f1f5f9;
+  border-color: rgba(203, 213, 225, 0.55);
+}
+
+/* ---------- INTERACTIVE 3D FLIP ORDER DRAW CARDS ---------- */
+.order-flip-card {
+  position: relative;
+  perspective: 1100px;
+  height: 158px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: center;
+  transition: transform 0.22s ease;
+}
+
+.order-flip-card:hover:not(:disabled) {
+  transform: translateY(-6px) scale(1.02);
+}
+
+.order-flip-card:disabled {
+  cursor: default;
+}
+
+.order-flip-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.62s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.order-flip-card.is-unflipped .order-flip-inner {
+  transform: rotateY(0deg);
+}
+
+.order-flip-card.is-flipped .order-flip-inner {
+  transform: rotateY(180deg);
+}
+
+.order-flip-back,
+.order-flip-front {
+  position: absolute;
+  inset: 0;
+  border-radius: 14px;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 10px;
+  box-shadow: 0 8px 18px rgba(15, 32, 26, 0.2);
+}
+
+.order-flip-back {
+  background:
+    linear-gradient(180deg, rgba(11, 66, 49, 0.42) 0%, rgba(11, 66, 49, 0.68) 100%),
+    url('/assets/cards/card_back.webp') center / cover no-repeat;
+  border: 2.5px solid #d9a73b;
+  color: #fce8b2;
+}
+
+.order-flip-front {
+  transform: rotateY(180deg);
+  background: linear-gradient(160deg, #fffdf7 0%, #f5ebd1 100%);
+  border: 2.5px solid #0f5c46;
+  color: var(--ink-primary);
+}
+
+.order-flip-front.is-mine-front {
+  border-color: #d99f2e;
+  background: linear-gradient(160deg, #fffcf2 0%, #fae9be 100%);
+  box-shadow: 0 0 0 3px rgba(217, 159, 46, 0.28), 0 8px 20px rgba(130, 88, 12, 0.22);
+}
+
+.order-flip-badge {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 700;
+  background: rgba(9, 54, 40, 0.86);
+  border: 2px solid #f5d882;
+  color: #fce8b2;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.32);
+}
+
+.order-flip-check {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-display);
+  font-size: 1.45rem;
+  font-weight: 700;
+  background: #0f5c46;
+  color: #ffffff;
+  box-shadow: 0 4px 10px rgba(15, 92, 70, 0.25);
+}
+
+.order-flip-front.is-mine-front .order-flip-check {
+  background: linear-gradient(135deg, #e5b342 0%, #b47812 100%);
+  color: #fffdf5;
+}
+
+.order-flip-hint {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(9, 54, 40, 0.8);
+  color: #fce8b2;
+}
+
+.order-flip-rank {
+  font-family: var(--font-display);
+  font-size: 2rem;
+  font-weight: 700;
+  color: #0f5c46;
+  line-height: 1;
+}
+
+.order-flip-name {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Order Reveal 3D Flip Overlay (order_draw -> bidding) */
+.tt-order-reveal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 28, 21, 0.62);
+  backdrop-filter: blur(4px);
+  padding: 20px;
+  animation: fade-in-fast 0.25s ease both;
+}
+
+.tt-order-reveal-overlay.is-leaving {
+  opacity: 0;
+  transition: opacity 0.32s ease;
+}
+
+.tt-order-reveal-card {
+  width: 100%;
+  max-width: 680px;
+  border-radius: 20px;
+  padding: 20px 24px;
+  background: linear-gradient(180deg, #fffdf8 0%, #f5efe0 100%);
+  border: 2px solid #d9a73b;
+  box-shadow: 0 24px 56px rgba(4, 18, 13, 0.45);
+  text-align: center;
+}
+
+.tt-order-reveal-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+
+.tt-order-reveal-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.tt-order-reveal-grid .order-flip-card {
+  height: 124px;
+}
+
+.tt-order-reveal-sub {
+  font-size: 0.82rem;
+  color: var(--ink-secondary);
+  font-weight: 600;
+}
+
+@keyframes fade-in-fast {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* ---------- GPU TABLETOP FX LAYER: FLYING COINS, FLYING CARDS, SHOWCASE ---------- */
+.tabletop-fx-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 120;
+  overflow: hidden;
+}
+
+.tt-flying-coin {
+  position: fixed;
+  width: 30px;
+  height: 30px;
+  will-change: transform, opacity;
+  filter: drop-shadow(0 5px 8px rgba(15, 10, 2, 0.42));
+}
+
+.tt-flying-coin img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.tt-flying-card {
+  position: fixed;
+  perspective: 900px;
+  will-change: transform, opacity;
+}
+
+.tt-flying-card-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+}
+
+.tt-flying-face {
+  position: absolute;
+  inset: 0;
+  border-radius: 7px;
+  overflow: hidden;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  box-shadow: 0 10px 22px rgba(8, 22, 17, 0.42);
+}
+
+.tt-flying-face.is-back img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.tt-flying-face.is-front {
+  transform: rotateY(180deg);
+  background: #fffdf8;
+  border: 2px solid #0f5c46;
+  display: flex;
+  flex-direction: column;
+}
+
+.tt-flying-front-band {
+  font-size: 0.56rem;
+  font-weight: 700;
+  color: #ffffff;
+  padding: 2px 4px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tt-flying-face.is-front img {
+  width: 100%;
+  flex: 1;
+  object-fit: cover;
+  display: block;
+}
+
+/* Market card deal states */
+.is-card-dealing-hidden {
+  opacity: 0 !important;
+  transform: scale(0.92);
+}
+
+.is-card-just-landed {
+  animation: tt-card-land-pop 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes tt-card-land-pop {
+  0% {
+    opacity: 0.4;
+    transform: scale(0.9) translateY(-6px);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.04) translateY(0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+/* Action Card Center Showcase before gliding to Discard Pile */
+.tt-action-showcase {
+  position: fixed;
+  left: 50%;
+  top: 46%;
+  transform: translate(-50%, -50%);
+  animation: tt-showcase-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.tt-action-showcase.is-dismissing {
+  opacity: 0;
+  transform: translate(-50%, -58%) scale(0.84);
+  transition: opacity 0.28s ease, transform 0.28s ease;
+}
+
+.tt-action-showcase-card {
+  width: 248px;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #fffdf8;
+  border: 3px solid #0f5c46;
+  box-shadow:
+    0 22px 48px rgba(4, 22, 16, 0.48),
+    0 0 0 4px rgba(246, 223, 157, 0.55);
+}
+
+.tt-action-showcase-band {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 10px;
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.tt-action-showcase-art {
+  width: 100%;
+  height: 118px;
+  object-fit: cover;
+  display: block;
+}
+
+.tt-action-showcase-caption {
+  padding: 9px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: center;
+}
+
+.tt-action-showcase-caption strong {
+  font-size: 0.84rem;
+  color: var(--ink-primary);
+}
+
+.tt-action-showcase-caption span {
+  font-size: 0.74rem;
+  color: var(--ink-secondary);
+  line-height: 1.3;
+}
+
+@keyframes tt-showcase-in {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -35%) scale(0.65) rotate(-5deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1) rotate(0deg);
+  }
+}
+
+/* Floating Money Transfer Badges (Bank->Player, Player->Bank, Player->Player) */
+.tt-transfer-badge {
+  position: fixed;
+  transform: translate(-50%, -50%);
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 6px 16px rgba(10, 20, 16, 0.28);
+  animation: tt-badge-float 1.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.tt-transfer-badge.is-gain {
+  background: linear-gradient(135deg, #0f5c46 0%, #15803d 100%);
+  color: #fef9c3;
+  border: 1.5px solid #facc15;
+}
+
+.tt-transfer-badge.is-spend {
+  background: linear-gradient(135deg, #991b1b 0%, #b91c1c 100%);
+  color: #fff1f2;
+  border: 1.5px solid #fca5a5;
+}
+
+.tt-transfer-badge.is-p2p {
+  background: linear-gradient(135deg, #3730a3 0%, #4f46e5 100%);
+  color: #fef3c7;
+  border: 1.5px solid #fde047;
+}
+
+@keyframes tt-badge-float {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.8);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(-50%, -8px) scale(1.06);
+  }
+  80% {
+    opacity: 1;
+    transform: translate(-50%, -30px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -44px) scale(0.95);
+  }
+}
+
+/* Tactile Seat, Stack & Rumor Impact Pulses */
+.fx-coin-impact {
+  animation: tt-coin-impact 0.58s ease-out;
+}
+
+@keyframes tt-coin-impact {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.045); filter: drop-shadow(0 0 12px rgba(234, 179, 8, 0.7)); }
+  100% { transform: scale(1); }
+}
+
+.fx-seat-pulse {
+  animation: tt-seat-pulse 0.52s ease-out;
+}
+
+@keyframes tt-seat-pulse {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.03); }
+  100% { transform: scale(1); }
+}
+
+.fx-stack-land {
+  animation: tt-stack-land 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes tt-stack-land {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.1); }
+  100% { transform: scale(1); }
+}
+
+.fx-rumor-ripple {
+  animation: tt-rumor-ripple 0.7s ease-out;
+}
+
+@keyframes tt-rumor-ripple {
+  0% { box-shadow: 0 0 0 0 rgba(217, 159, 46, 0.8); }
+  70% { box-shadow: 0 0 0 12px rgba(217, 159, 46, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(217, 159, 46, 0); }
+}
+
+/* ---------- RESPONSIVE TABLETOP BREAKPOINTS ---------- */
+@media (max-width: 1120px) {
+  .tt-middle-row {
+    grid-template-columns: 1fr;
+  }
+
+  .tt-side-seats {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .tt-side-seats .tt-chair {
+    flex: 1 1 220px;
+    max-width: 320px;
+    padding: 0 !important;
+  }
+
+  .tt-side-seats .tt-chair-back {
+    display: none;
+  }
+
+  .tt-bandar-station {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    text-align: center;
+    gap: 10px;
+  }
+
+  .tabletop-below-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 680px) {
+  .tt-felt-surface {
+    border-width: 6px;
+    border-radius: 22px;
+    padding: 8px;
+  }
+
+  .tt-felt-inner-ring {
+    border-radius: 16px;
+  }
+
+  .tt-seat-bottom-slot .tt-seat-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+/* Prevent transient price-delta badges (SPLIT x2, UPDATE, CRASH!) from clipping inside narrow sector headers */
+.tt-felt-center .sector-header {
+  gap: 4px;
+  padding: 8px 9px;
+}
+
+.tt-felt-center .sector-header-price {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.tt-felt-center .sector-header .price-delta-chip {
+  margin-left: 2px;
+  padding: 1px 4px;
+  font-size: 0.62rem;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .order-flip-inner,
+  .tt-flying-coin,
+  .tt-flying-card,
+  .tt-action-showcase {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+
 
 

@@ -20,6 +20,8 @@ import {
 } from './fx.js';
 import { renderRulesModal } from './lobby.js';
 import { initAudioUnlock, toggleSoundMuted } from './sfx.js';
+import { renderSixSeatTabletopFrame } from './tabletop.js';
+import { runPostRenderTabletopAnimations } from './tabletopFx.js';
 import {
   refreshTimerDom,
   startTimerTicker,
@@ -65,6 +67,10 @@ const els = {
   btnClearJudge: document.getElementById('btn-clear-judge'),
   btnRulesPicker: document.getElementById('btn-spec-rules-picker'),
   topbar: document.getElementById('spec-topbar'),
+  ttBandarSlot: document.getElementById('spec-tt-bandar-slot'),
+  ttSeatsLeft: document.getElementById('spec-tt-seats-left'),
+  ttSeatsRight: document.getElementById('spec-tt-seats-right'),
+  ttSeatBottom: document.getElementById('spec-tt-seat-bottom'),
   priceBoard: document.getElementById('spec-price-board'),
   judgePanel: document.getElementById('spec-judge-panel'),
   stage: document.getElementById('spec-stage'),
@@ -168,6 +174,9 @@ function connectWebSocket() {
         currentState = msg.state;
         syncEconomyPlayback(() => currentState, renderAll);
         renderAll();
+        window.requestAnimationFrame(() => {
+          runPostRenderTabletopAnimations(prevState, msg.state);
+        });
         if (!(msg.state?.lastEconomySummary?.steps?.length > 0)) {
           triggerPendingCardFlipElements(els.stage);
         }
@@ -431,6 +440,21 @@ function renderAll() {
     currentState,
     specState.projectorShield
   );
+
+  renderSixSeatTabletopFrame(
+    {
+      bandarContainer: els.ttBandarSlot,
+      leftSeatsContainer: els.ttSeatsLeft,
+      rightSeatsContainer: els.ttSeatsRight,
+      bottomSeatContainer: els.ttSeatBottom,
+    },
+    sidebarState,
+    {
+      hideMyCoins: false,
+      isJudgeView: Boolean(currentState.isJudgeView && !specState.projectorShield),
+    }
+  );
+
   renderPlayersPanel(els.players, sidebarState);
   renderLogPanel(els.logs, sidebarState);
   refreshTimerDom();

@@ -43,6 +43,7 @@ import type {
   PublicSectorView,
   SectorId,
   SellOrderPayload,
+  TabletopAnimationEvent,
   TimerConfig,
   TimerPresetId,
 } from '../shared/types.ts';
@@ -65,6 +66,26 @@ export function createEmptyShares(): Record<AssetId, number> {
     agrikultur: 0,
     tambang: 0,
     reksadana: 0,
+  };
+}
+
+function createSectorStacks(count: number): Record<SectorId, number> {
+  return {
+    keuangan: count,
+    konsumer: count,
+    agrikultur: count,
+    tambang: count,
+  };
+}
+
+function emitTabletopEvent(
+  state: GameState,
+  event: Omit<TabletopAnimationEvent, 'seq'>
+): void {
+  state.eventSeq = (state.eventSeq ?? 0) + 1;
+  state.lastTabletopEvent = {
+    seq: state.eventSeq,
+    ...event,
   };
 }
 
@@ -268,10 +289,13 @@ export function createInitialGameState(
       discardedMarketCards: [],
       economyDeck: [],
       discardedEconomyCards: [],
+      economySectorStackCounts: createSectorStacks(0),
       orderDrawSlots: [],
       initialOrderResults: [],
       lastBiddingResults: [],
       lastEconomySummary: null,
+      eventSeq: 0,
+      lastTabletopEvent: null,
       logs: [],
       finalStandings: [],
     };
@@ -318,10 +342,13 @@ export function createInitialGameState(
     discardedMarketCards: [],
     economyDeck: [],
     discardedEconomyCards: [],
+    economySectorStackCounts: createSectorStacks(0),
     orderDrawSlots: [],
     initialOrderResults: [],
     lastBiddingResults: [],
     lastEconomySummary: null,
+    eventSeq: 0,
+    lastTabletopEvent: null,
     logs: [],
     finalStandings: [],
   };
@@ -420,9 +447,12 @@ export function startGame(state: GameState, rng: RngFn = Math.random): void {
   state.discardedMarketCards = [];
   state.economyDeck = shuffle(createEconomyDeck(), rng);
   state.discardedEconomyCards = [];
+  state.economySectorStackCounts = createSectorStacks(0);
   state.initialOrderResults = [];
   state.lastBiddingResults = [];
   state.lastEconomySummary = null;
+  state.eventSeq = 0;
+  state.lastTabletopEvent = null;
   state.finalStandings = [];
   state.logs = [];
 
@@ -542,12 +572,18 @@ export function pickOrderCard(
     'special'
   );
 
-  // Lanjut ke Bidding Minggu 1 & bagikan kartu bursa terbuka sebelum Bidding
+  // Bagikan masing-masing 6 kartu Ekonomi tertutup ke bawah tiap sektor & kartu bursa sebelum Bidding
+  state.economySectorStackCounts = createSectorStacks(MAX_WEEKS);
   state.phase = 'bidding';
   dealWeeklyMarketCards(state);
+  emitTabletopEvent(state, {
+    kind: 'order_revealed',
+    headline: `Urutan Awal dibuka! 6 kartu Ekonomi dibagikan ke tiap sektor & ${state.marketCards.length} kartu Aksi ditarik ke meja.`,
+    coinTransfers: [],
+  });
   pushLog(
     state,
-    `Minggu 1 — ${state.marketCards.length} kartu bursa dibuka di meja! Fase Bidding dimulai (minimal 1 koin).`,
+    `Minggu 1 — 6 kartu Ekonomi dibagikan di bawah tiap sektor & ${state.marketCards.length} kartu bursa dibuka di meja! Fase Bidding dimulai (minimal 1 koin).`,
     'neutral'
   );
 
@@ -562,10 +598,12 @@ export function restartToLobby(state: GameState): void {
   state.discardedMarketCards = [];
   state.economyDeck = [];
   state.discardedEconomyCards = [];
+  state.economySectorStackCounts = createSectorStacks(0);
   state.orderDrawSlots = [];
   state.initialOrderResults = [];
   state.lastBiddingResults = [];
   state.lastEconomySummary = null;
+  state.lastTabletopEvent = null;
   state.finalStandings = [];
   for (const p of state.players) {
     p.coins = INITIAL_COINS;
@@ -603,6 +641,20 @@ export function takeDebt(state: GameState, playerId: string): void {
   }
   player.debts += 1;
   player.coins += DEBT_PRINCIPAL;
+  emitTabletopEvent(state, {
+    kind: 'debt_taken',
+    actorPlayerId: player.id,
+    actorName: player.name,
+    headline: `${player.name} mengambil Utang #${player.debts} (+${DEBT_PRINCIPAL} koin dari Bank).`,
+    coinTransfers: [
+      {
+        from: 'bank',
+        to: player.id,
+        amount: DEBT_PRINCIPAL,
+        reason: `Utang #${player.debts}`,
+      },
+    ],
+  });
   pushLog(
     state,
     `${player.name} mengambil Utang #${player.debts} (+${DEBT_PRINCIPAL} koin; tagihan akhir ${DEBT_REPAYMENT} koin).`,
@@ -680,6 +732,21 @@ function resolveBiddingPhase(state: GameState): void {
     previousRank: e.prevIdx + 1,
     newRank: idx + 1,
   }));
+
+  emitTabletopEvent(state, {
+    kind: 'bidding_resolved',
+    actorPlayerId: entries[0]?.player.id,
+    actorName: entries[0]?.player.name,
+    headline: `Bidding Minggu ${state.week} selesai — ${entries[0]?.player.name ?? 'Pemain'} memimpin antrian!`,
+    coinTransfers: entries
+      .filter((e) => e.bid > 0)
+      .map((e) => ({
+        from: e.player.id,
+        to: 'bank',
+        amount: e.bid,
+        reason: `Bidding M${state.week}`,
+      })),
+  });
 
   const summaryText = state.lastBiddingResults
     .map((r) => `#${r.newRank} ${r.playerName} (${r.bid} koin)`)
@@ -785,6 +852,20 @@ export function playActionTurn(
         'neutral'
       );
     }
+    emitTabletopEvent(state, {
+      kind: 'card_kept',
+      actorPlayerId: player.id,
+      actorName: player.name,
+      card: { ...card },
+      headline:
+        fee > 0
+          ? `${player.name} menyimpan ${getAssetDisplayName(card.sector)} (bayar Trading Fee ${fee} koin).`
+          : `${player.name} mengambil saham ${getAssetDisplayName(card.sector)}.`,
+      coinTransfers:
+        fee > 0
+          ? [{ from: player.id, to: 'bank', amount: fee, reason: 'Trading Fee' }]
+          : [],
+    });
   } else if (payload.mode === 'use_action') {
     executeActionCard(state, player, card, cardIndex, payload);
   } else {
@@ -844,6 +925,16 @@ function executeActionCard(
         (a, b) => a.slotIndex - b.slotIndex
       );
 
+      emitTabletopEvent(state, {
+        kind: 'action_used',
+        actorPlayerId: player.id,
+        actorName: player.name,
+        card: { ...card },
+        headline: `${player.name} memakai Info Bursa (+2 koin & mengintip 2 sektor)!`,
+        coinTransfers: [
+          { from: 'bank', to: player.id, amount: 2, reason: 'Info Bursa' },
+        ],
+      });
       pushLog(
         state,
         `${player.name} menggunakan Info Bursa (+2 koin & mengintip kartu ekonomi ${SECTOR_CONFIGS[s1].name} & ${SECTOR_CONFIGS[s2].name} secara rahasia).`,
@@ -923,6 +1014,15 @@ function executeActionCard(
         .join(', ');
       const netDelta = planned.reduce((acc, s) => acc + s.delta, 0);
 
+      emitTabletopEvent(state, {
+        kind: 'action_used',
+        actorPlayerId: player.id,
+        actorName: player.name,
+        card: { ...card },
+        targetSectors: planned.map((s) => s.sector),
+        headline: `${player.name} memakai Rumor: ${desc}`,
+        coinTransfers: [],
+      });
       pushLog(
         state,
         `${player.name} menggunakan Rumor: ${desc}.`,
@@ -957,6 +1057,15 @@ function executeActionCard(
       player.shares[c2.sector] += 1;
       player.isSkippedThisActionPhase = true;
 
+      emitTabletopEvent(state, {
+        kind: 'action_used',
+        actorPlayerId: player.id,
+        actorName: player.name,
+        card: { ...card },
+        secondaryCards: [{ ...c1 }, { ...c2 }],
+        headline: `${player.name} memakai Quickbuy: ambil ${getAssetDisplayName(c1.sector)} & ${getAssetDisplayName(c2.sector)}!`,
+        coinTransfers: [],
+      });
       pushLog(
         state,
         `${player.name} menggunakan Quickbuy: langsung menyimpan ${getAssetDisplayName(c1.sector)} & ${getAssetDisplayName(c2.sector)} (bebas efek kartu aksi), lalu skip sisa Fase Bursa.`,
@@ -992,6 +1101,17 @@ function executeActionCard(
       player.shares[sellAsset] -= qty;
       player.coins += proceeds;
 
+      emitTabletopEvent(state, {
+        kind: 'action_used',
+        actorPlayerId: player.id,
+        actorName: player.name,
+        card: { ...card },
+        targetSectors: [sellAsset as SectorId],
+        headline: `${player.name} memakai Trading Fee: jual ${qty} ${getAssetDisplayName(sellAsset)} (+${proceeds} koin)!`,
+        coinTransfers: [
+          { from: 'bank', to: player.id, amount: proceeds, reason: 'Jual Trading Fee' },
+        ],
+      });
       pushLog(
         state,
         `${player.name} menggunakan Trading Fee: menjual ${qty} ${getAssetDisplayName(sellAsset)} di harga ${unitPrice} (+${proceeds} koin) sebelum Fase Jual.`,
@@ -1030,6 +1150,20 @@ function executeActionCard(
       player.shares[targetSector] += 1;
       target.coins += compensation;
 
+      emitTabletopEvent(state, {
+        kind: 'action_used',
+        actorPlayerId: player.id,
+        actorName: player.name,
+        targetPlayerId: target.id,
+        targetName: target.name,
+        card: { ...card },
+        targetSectors: [targetSector],
+        headline: `${player.name} mengakuisisi 1 ${SECTOR_CONFIGS[targetSector].name} dari ${target.name} (kompensasi Bank +${compensation} koin)!`,
+        coinTransfers:
+          compensation > 0
+            ? [{ from: 'bank', to: target.id, amount: compensation, reason: 'Kompensasi Akuisisi' }]
+            : [],
+      });
       pushLog(
         state,
         `${player.name} mengakuisisi 1 saham ${SECTOR_CONFIGS[targetSector].name} milik ${target.name}! Bank membayar kompensasi ${compensation} koin ke ${target.name}.`,
@@ -1129,6 +1263,21 @@ export function submitSellOrder(
   player.hasConfirmedSell = true;
 
   if (parts.length > 0) {
+    emitTabletopEvent(state, {
+      kind: 'shares_sold',
+      actorPlayerId: player.id,
+      actorName: player.name,
+      targetSectors: normalized.map((n) => n.asset),
+      headline: `${player.name} menjual ${parts.join(', ')} (+${totalProceeds} koin dari Bank).`,
+      coinTransfers: [
+        {
+          from: 'bank',
+          to: player.id,
+          amount: totalProceeds,
+          reason: 'Fase Jual',
+        },
+      ],
+    });
     pushLog(
       state,
       `${player.name} menjual ${parts.join(', ')} (+${totalProceeds} koin).`,
@@ -1330,6 +1479,12 @@ function applyPriceDelta(
 
 function resolveEconomyPhase(state: GameState): void {
   const drawn = state.economyDeck.splice(0, 4);
+  for (const s of state.sectorOrder) {
+    state.economySectorStackCounts[s] = Math.max(
+      0,
+      (state.economySectorStackCounts[s] ?? 0) - 1
+    );
+  }
   if (drawn.length < 4) {
     throw new Error('Deck kartu ekonomi habis secara tidak terduga.');
   }
@@ -2323,6 +2478,13 @@ export function getPublicGameStateForPlayer(
     marketCards: state.marketCards.map((c) => ({ ...c })),
     marketDeckCount: state.marketDeck.length,
     economyDeckCount: state.economyDeck.length,
+    discardedMarketCount: state.discardedMarketCards.length,
+    discardedEconomyCount: state.discardedEconomyCards.length,
+    lastDiscardedMarketCard:
+      state.discardedMarketCards.length > 0
+        ? { ...state.discardedMarketCards[state.discardedMarketCards.length - 1] }
+        : null,
+    economySectorStackCounts: { ...state.economySectorStackCounts },
     orderDrawSlots,
     initialOrderResults: state.initialOrderResults.map((r) => ({ ...r })),
     lastBiddingResults: state.lastBiddingResults.map((r) => ({ ...r })),
@@ -2330,6 +2492,12 @@ export function getPublicGameStateForPlayer(
       ? {
           ...state.lastEconomySummary,
           readyPlayerIds: [...state.lastEconomySummary.readyPlayerIds],
+        }
+      : null,
+    lastTabletopEvent: state.lastTabletopEvent
+      ? {
+          ...state.lastTabletopEvent,
+          coinTransfers: state.lastTabletopEvent.coinTransfers.map((t) => ({ ...t })),
         }
       : null,
     players,

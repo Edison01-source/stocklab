@@ -332,7 +332,7 @@ function renderReadOnlyMarketCards(state, metadata) {
           const price = getAssetPrice(state, card.sector);
           const artUrl = ACTION_CARD_ART_URLS[card.action];
           return `
-            <div class="market-card is-tabletop" style="cursor:default;">
+            <div class="market-card is-tabletop" data-market-card-id="${esc(card.id)}" style="cursor:default;">
               <div class="market-card-band" style="background:${ASSET_COLORS[card.sector]}">
                 <span style="display:inline-flex; align-items:center; gap:4px; min-width:0;">
                   ${getSectorIconImg(card.sector, 15, 'sector-header-icon')}
@@ -433,17 +433,24 @@ export function renderBroadcastStage(container, state, metadata, options, handle
               const judgeVal = judgeValueMap.get(slot.slotIndex);
               const showSecretVal = isJudgeUnmasked && judgeVal !== undefined;
               return `
-                <div class="order-card ${isPicked ? 'is-picked' : ''}" style="cursor:default;">
-                  <div class="order-card-label">Kartu ${letter}</div>
-                  <div class="order-card-emblem">
-                    ${showSecretVal ? `#${judgeVal}` : isPicked ? '✓' : '?'}
-                  </div>
-                  <div class="order-card-status">
-                    ${
-                      isPicked
-                        ? `<span class="tag tag-gold">${esc(slot.pickedByName)}</span>`
-                        : '<span>Belum Dipilih</span>'
-                    }
+                <div class="order-flip-card ${isPicked || showSecretVal ? 'is-flipped' : 'is-unflipped'} ${isPicked ? 'is-picked' : ''}" data-slot-index="${slot.slotIndex}" style="cursor:default;">
+                  <div class="order-flip-inner">
+                    <div class="order-flip-back">
+                      <span class="order-card-label">Kartu ${letter}</span>
+                      <span class="order-flip-badge">?</span>
+                      <span class="order-flip-hint">Tertutup</span>
+                    </div>
+                    <div class="order-flip-front">
+                      <span class="order-card-label">Kartu ${letter}</span>
+                      <span class="order-flip-check">${showSecretVal ? `#${judgeVal}` : '✓'}</span>
+                      <div class="order-card-status">
+                        ${
+                          isPicked
+                            ? `<span class="tag tag-gold">${esc(slot.pickedByName)}</span>`
+                            : '<span>Belum Dipilih</span>'
+                        }
+                      </div>
+                    </div>
                   </div>
                 </div>
               `;

@@ -6,6 +6,7 @@ import {
   getSectorIconImg,
 } from './fx.js';
 import { isSoundMuted } from './sfx.js';
+import { ECONOMY_CARD_BACK_URL, renderCoinStackHtml } from './tabletopFx.js';
 import { renderTimerPillHtml } from './timerUi.js';
 import {
   ASSET_COLORS,
@@ -13,6 +14,42 @@ import {
   PHASE_LABELS,
   esc,
 } from './utils.js';
+
+function renderSectorEconomyStackHtml(sectorId, stackCount, compact = false) {
+  const count = Math.max(0, Math.min(6, Number(stackCount) || 0));
+  const layers = Math.min(count, 6);
+  const cardsHtml =
+    layers > 0
+      ? Array.from({ length: layers }, (_, idx) => {
+          const offset = idx * (compact ? 2.2 : 2.8);
+          return `
+            <img
+              src="${ECONOMY_CARD_BACK_URL}"
+              alt=""
+              class="sector-eco-mini-card"
+              style="transform: translate(${offset}px, ${-offset * 0.55}px); z-index:${idx + 1};"
+              loading="eager"
+            />
+          `;
+        }).join('')
+      : `<div class="sector-eco-mini-empty">0</div>`;
+
+  return `
+    <div
+      class="sector-eco-stack ${compact ? 'is-compact' : ''} ${count === 0 ? 'is-empty' : ''}"
+      data-sector-eco-stack="${esc(sectorId)}"
+      title="${count > 0 ? `${count} kartu Ekonomi (belakang abu-abu) tersisa di bawah sektor ini` : 'Kartu Ekonomi belum dibagikan / sudah habis'}"
+    >
+      <div class="sector-eco-stack-cards" aria-hidden="true">
+        ${cardsHtml}
+      </div>
+      <div class="sector-eco-stack-meta">
+        <span class="sector-eco-stack-title">Ekonomi</span>
+        <strong class="sector-eco-stack-count">${count > 0 ? `${count}/6` : '0/6'}</strong>
+      </div>
+    </div>
+  `;
+}
 
 export function renderTopBar(container, state, uiState, handlers) {
   const me = state.me;
@@ -22,6 +59,9 @@ export function renderTopBar(container, state, uiState, handlers) {
     (state.phase === 'bidding' || state.phase === 'action' || state.phase === 'sell');
 
   const coinDisplay = uiState.hideCoins ? '•••' : `${me?.coins ?? 0} Koin`;
+  const walletVisual = uiState.hideCoins
+    ? `<img src="${COIN_ICON_URL}" alt="" width="20" height="20" class="coin-inline-icon" />`
+    : renderCoinStackHtml(me?.coins ?? 0, { size: 22, maxIcons: 5 });
   const timerHtml = renderTimerPillHtml(state.timer, Boolean(me?.isHost));
   const muted = isSoundMuted();
 
@@ -43,10 +83,10 @@ export function renderTopBar(container, state, uiState, handlers) {
         ? `
         <div class="wallet-strip">
           <div class="wallet-pill" title="Hanya terlihat di perangkatmu">
-            <img src="${COIN_ICON_URL}" alt="" width="20" height="20" class="coin-inline-icon" />
-            <span>Koinmu: ${esc(coinDisplay)}</span>
-            <button id="btn-toggle-hide-coins" class="btn btn-ghost btn-sm" style="min-height:24px; padding:2px 7px; font-size:0.72rem;" type="button">
-              ${uiState.hideCoins ? 'Tampilkan' : 'Sembunyikan'}
+            ${walletVisual}
+            <span>${esc(coinDisplay)}</span>
+            <button id="btn-toggle-hide-coins" class="btn btn-ghost btn-sm" style="min-height:22px; padding:1px 6px; font-size:0.7rem;" type="button">
+              ${uiState.hideCoins ? 'Lihat' : 'Tutup'}
             </button>
           </div>
           <div class="debt-pill" title="Tiap utang +10 koin, tagihan akhir 13 koin">
@@ -112,6 +152,12 @@ export function renderPriceBoard(container, state, options = {}) {
 
   const [s0, s1, s2, s3] = state.sectorOrder;
   const columns = [s0, s1, 'reksadana', s2, s3];
+  const ecoStacks = state.economySectorStackCounts ?? {
+    keuangan: 0,
+    konsumer: 0,
+    agrikultur: 0,
+    tambang: 0,
+  };
 
   const econSlotsBySector = {};
   if (state.phase === 'economy' && state.lastEconomySummary) {
@@ -157,6 +203,10 @@ export function renderPriceBoard(container, state, options = {}) {
                 <span>← ${esc(leftObj.shortName)} ${leftPrice} · ${esc(rightObj.shortName)} ${rightPrice} →</span>
                 <strong>⌊(${leftPrice}+${rightPrice})/2⌋</strong>
               </div>
+              <div class="sector-eco-stack is-compact is-reksadana-link">
+                <span class="sector-eco-stack-title">Terikat Kiri &amp; Kanan</span>
+                <strong class="sector-eco-stack-count">Auto</strong>
+              </div>
             </div>
           `;
         }
@@ -189,6 +239,10 @@ export function renderPriceBoard(container, state, options = {}) {
               <div class="reksadana-formula">
                 ⌊(${leftPrice} + ${rightPrice}) / 2⌋ = <strong>${effectiveReksadana}</strong>
               </div>
+            </div>
+            <div class="sector-eco-stack is-reksadana-link">
+              <span class="sector-eco-stack-title">Cair Akhir Game</span>
+              <strong class="sector-eco-stack-count">Tengah</strong>
             </div>
           </div>
         `;
@@ -244,6 +298,8 @@ export function renderPriceBoard(container, state, options = {}) {
         ? `<span class="price-delta-chip is-neutral">AKTIF</span>`
         : '';
 
+      const stackCount = ecoStacks[item] ?? 0;
+
       if (compact) {
         const nearCrash = effTrackIdx === 0;
         const nearSplit = effTrackIdx === sec.track.length - 1;
@@ -270,6 +326,7 @@ export function renderPriceBoard(container, state, options = {}) {
                 .join('')}
               <span class="compact-edge is-split ${nearSplit ? 'is-warn' : ''}" title="Naik di atas ${sec.track[sec.track.length - 1]} = Split ×2">▲</span>
             </div>
+            ${renderSectorEconomyStackHtml(item, stackCount, true)}
           </div>
         `;
       }
@@ -329,6 +386,7 @@ export function renderPriceBoard(container, state, options = {}) {
             `
               : ''
           }
+          ${renderSectorEconomyStackHtml(item, stackCount, false)}
         </div>
       `;
     })

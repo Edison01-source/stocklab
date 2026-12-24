@@ -157,22 +157,41 @@
       <!-- Top Sticky Header & Secret Wallet -->
       <header id="game-topbar" class="game-topbar"></header>
 
-      <!-- Main Tabletop Layout -->
+      <!-- Main 6-Seat Board-Game Tabletop Layout -->
       <main class="tabletop-main">
-        <!-- 5-Column Price Track Board -->
-        <section id="price-board" class="price-board" aria-label="Papan Harga Saham"></section>
+        <div class="tabletop-arena-shell" aria-label="Meja Permainan Stocklab 6 Kursi">
+          <!-- Kursi 0: Bandar / Bank (atas tengah) -->
+          <div id="tt-bandar-slot" class="tt-bandar-slot"></div>
 
-        <!-- Non-Playing Host / Judge Audit Strip (hidden for players) -->
-        <section id="host-judge-panel" class="hidden" style="margin-bottom:18px;"></section>
+          <!-- Baris Tengah: Kursi Kiri + Permukaan Felt (Papan Harga & Bursa) + Kursi Kanan -->
+          <div class="tt-middle-row">
+            <aside id="tt-seats-left" class="tt-side-seats is-left" aria-label="Kursi Kiri"></aside>
 
-        <!-- Two-Column Workspace: Active Phase Table + Sidebar (Players & Log) -->
-        <div class="workspace-grid">
-          <section id="phase-stage" class="phase-stage" aria-label="Area Fase Permainan"></section>
+            <div class="tt-felt-surface">
+              <div class="tt-felt-inner-ring" aria-hidden="true"></div>
+              <div class="tt-felt-center">
+                <!-- 5-Column Price Track Board + 6-Card Gray Economy Stacks -->
+                <section id="price-board" class="price-board" aria-label="Papan Harga Saham"></section>
 
-          <aside class="side-column">
-            <section id="players-panel" class="surface-card players-panel" aria-label="Daftar Pemain"></section>
-            <section id="log-panel" class="surface-card log-panel" aria-label="Catatan Bursa"></section>
-          </aside>
+                <!-- Non-Playing Host / Judge Audit Strip (hidden for players) -->
+                <section id="host-judge-panel" class="hidden" style="margin-bottom:10px;"></section>
+
+                <!-- Active Phase Stage (Order Draw / Bidding / Action / Sell / Economy / Game Over) -->
+                <section id="phase-stage" class="phase-stage" aria-label="Area Fase Permainan"></section>
+              </div>
+            </div>
+
+            <aside id="tt-seats-right" class="tt-side-seats is-right" aria-label="Kursi Kanan"></aside>
+          </div>
+
+          <!-- Kursi 3: Bawah Tengah (Kursi Kamu Menghadap Bandar) -->
+          <div id="tt-seat-bottom" class="tt-seat-bottom-slot"></div>
+        </div>
+
+        <!-- Ringkasan Detail Portofolio & Catatan Bursa di bawah meja -->
+        <div class="tabletop-below-row">
+          <section id="players-panel" class="surface-card players-panel" aria-label="Daftar Pemain"></section>
+          <section id="log-panel" class="surface-card log-panel" aria-label="Catatan Bursa"></section>
         </div>
       </main>
     </section>

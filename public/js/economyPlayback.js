@@ -12,6 +12,7 @@ import {
   playStockCrash,
   playStockSplit,
 } from './sfx.js';
+import { animateEconomyStepTabletop } from './tabletopFx.js';
 import { ASSET_NAMES } from './utils.js';
 
 const STEP_INTERVAL_MS = 1850;
@@ -61,6 +62,7 @@ function triggerStepAudioAndVisualFx(state, step, newlyRevealedCard) {
   if (newlyRevealedCard) {
     playCardFlip(0);
   }
+  animateEconomyStepTabletop(step);
 
   // Efek Crash / Split / Pergerakan Harga tepat pada kartu ini
   if (step.triggeredCrash) {

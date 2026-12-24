@@ -842,6 +842,14 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
         '/assets/icons/trophy.svg',
         '/assets/icons/sound_on.svg',
         '/assets/icons/sound_off.svg',
+        '/assets/coins/coin_1.svg',
+        '/assets/coins/coin_2.svg',
+        '/assets/coins/coin_5.svg',
+        '/assets/coins/coin_10.svg',
+        '/assets/coins/coin_20.svg',
+        '/assets/coins/coin_50.svg',
+        '/assets/cards/card_back_economy.svg',
+        '/assets/cards/card_back_action.svg',
       ];
       for (const iconPath of iconAssets) {
         const res = await fetch(`${baseUrl}${iconPath}`);
@@ -855,6 +863,8 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
         '/js/fx.js',
         '/js/sfx.js',
         '/js/economyPlayback.js',
+        '/js/tabletop.js',
+        '/js/tabletopFx.js',
       ]) {
         const res = await fetch(`${baseUrl}${scriptPath}`);
         assert.equal(res.status, 200, `Expected HTTP 200 for ${scriptPath}`);
@@ -1401,7 +1411,199 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
       await app.close();
     }
   });
+
+  it('tracks 6-card gray economy sector stacks, discard pile updates, and privacy-safe tabletop animation events with coin transfers', async () => {
+    const app = createStocklabServer(0, 'TTFX99');
+    await new Promise<void>((resolve) => app.publicServer.listen(0, '127.0.0.1', resolve));
+    const port = (app.publicServer.address() as AddressInfo).port;
+    const wsUrl = `ws://127.0.0.1:${port}/ws`;
+
+    const c1 = new TestWsClient(wsUrl);
+    const c2 = new TestWsClient(wsUrl);
+    const c3 = new TestWsClient(wsUrl);
+
+    type TabletopStateShape = {
+      phase: string;
+      week: number;
+      activePlayerId: string | null;
+      economySectorStackCounts: Record<string, number>;
+      discardedMarketCount: number;
+      discardedEconomyCount: number;
+      lastDiscardedMarketCard: { id: string; action: string; sector: string } | null;
+      lastTabletopEvent: {
+        seq: number;
+        kind: string;
+        coinTransfers: Array<{ from: string; to: string; amount: number; reason: string }>;
+      } | null;
+      marketCards: Array<{ id: string; action: string; sector: string }>;
+      players: Array<{ id: string; coins: number | null }>;
+      me: { id: string; coins: number } | null;
+    };
+
+    try {
+      await Promise.all([c1.waitOpen(), c2.waitOpen(), c3.waitOpen()]);
+
+      c1.send('create_room', { playerName: 'Andi' });
+      const joined1 = await c1.nextMessage((m) => m.type === 'session_joined');
+      const roomCode = String(joined1.roomCode);
+      const p1Id = String(joined1.playerId);
+
+      c2.send('join_room', { roomCode, playerName: 'Budi' });
+      const joined2 = await c2.nextMessage((m) => m.type === 'session_joined');
+      const p2Id = String(joined2.playerId);
+
+      c3.send('join_room', { roomCode, playerName: 'Citra' });
+      const joined3 = await c3.nextMessage((m) => m.type === 'session_joined');
+      const p3Id = String(joined3.playerId);
+
+      c1.send('start_game', {});
+      const orderDrawState = (
+        await c1.nextMessage(
+          (m) => m.type === 'state_update' && (m.state as TabletopStateShape).phase === 'order_draw'
+        )
+      ).state as TabletopStateShape;
+
+      // Sebelum kartu urutan selesai dipilih, tumpukan 6 kartu ekonomi di bawah sektor masih 0
+      for (const sec of ['keuangan', 'konsumer', 'agrikultur', 'tambang']) {
+        assert.equal(orderDrawState.economySectorStackCounts[sec], 0);
+      }
+
+      // Semua 3 pemain memilih kartu urutan awal
+      c1.send('pick_order_card', { slotIndex: 0 });
+      c2.send('pick_order_card', { slotIndex: 1 });
+      c3.send('pick_order_card', { slotIndex: 2 });
+
+      const biddingState = (
+        await c1.nextMessage(
+          (m) => m.type === 'state_update' && (m.state as TabletopStateShape).phase === 'bidding'
+        )
+      ).state as TabletopStateShape;
+
+      // Setelah order_draw selesai -> masing-masing 6 kartu ekonomi dibagikan ke bawah 4 sektor
+      for (const sec of ['keuangan', 'konsumer', 'agrikultur', 'tambang']) {
+        assert.equal(biddingState.economySectorStackCounts[sec], 6);
+      }
+      assert.equal(biddingState.marketCards.length, 6);
+      assert.equal(biddingState.lastTabletopEvent?.kind, 'order_revealed');
+
+      // Uji Utang -> Bank -> Pemain (+10 koin) tanpa membocorkan saldo lawan
+      c2.send('take_debt', {});
+      const afterDebt = (
+        await c1.nextMessage(
+          (m) =>
+            m.type === 'state_update' &&
+            (m.state as TabletopStateShape).lastTabletopEvent?.kind === 'debt_taken'
+        )
+      ).state as TabletopStateShape;
+      assert.equal(afterDebt.lastTabletopEvent?.coinTransfers[0]?.from, 'bank');
+      assert.equal(afterDebt.lastTabletopEvent?.coinTransfers[0]?.to, p2Id);
+      assert.equal(afterDebt.lastTabletopEvent?.coinTransfers[0]?.amount, 10);
+      assert.equal(
+        afterDebt.players.find((p) => p.id === p2Id)?.coins,
+        null,
+        'Saldo koin pemain lain wajib tetap rahasia (null)'
+      );
+
+      // Semua 3 pemain submit bid -> seluruh bid berpindah Pemain -> Bank
+      c1.send('submit_bid', { amount: 3 });
+      c2.send('submit_bid', { amount: 2 });
+      c3.send('submit_bid', { amount: 1 });
+
+      const actionState = (
+        await c1.nextMessage(
+          (m) => m.type === 'state_update' && (m.state as TabletopStateShape).phase === 'action'
+        )
+      ).state as TabletopStateShape;
+
+      assert.equal(actionState.lastTabletopEvent?.kind, 'bidding_resolved');
+      assert.equal(actionState.lastTabletopEvent?.coinTransfers.length, 3);
+      assert.ok(
+        actionState.lastTabletopEvent?.coinTransfers.every((t) => t.to === 'bank' && t.amount >= 1)
+      );
+
+      // Mainkan semua giliran aksi hingga masuk Fase Jual (coba gunakan kartu Info Bursa / Rumor jika ada agar Discard Pile teruji!)
+      const clientMap = new Map<string, TestWsClient>([
+        [p1Id, c1],
+        [p2Id, c2],
+        [p3Id, c3],
+      ]);
+      let curr = actionState;
+      let usedActionCard = false;
+
+      for (let guard = 0; guard < 12 && curr.phase === 'action'; guard++) {
+        const actorId = curr.activePlayerId!;
+        const actorClient = clientMap.get(actorId)!;
+        const ibCard = !usedActionCard
+          ? curr.marketCards.find((c) => c.action === 'info_bursa')
+          : undefined;
+        const rumorCard =
+          !usedActionCard && !ibCard
+            ? curr.marketCards.find((c) => c.action === 'rumor')
+            : undefined;
+        if (ibCard) {
+          usedActionCard = true;
+          actorClient.send('play_action', {
+            cardId: ibCard.id,
+            mode: 'use_action',
+            infoBursaSectors: ['keuangan', 'konsumer'],
+          });
+        } else if (rumorCard) {
+          usedActionCard = true;
+          actorClient.send('play_action', {
+            cardId: rumorCard.id,
+            mode: 'use_action',
+            rumorMoves: [{ sector: 'keuangan', delta: 1 }],
+          });
+        } else {
+          const safeCard =
+            curr.marketCards.find((c) => c.action !== 'trading_fee') ?? curr.marketCards[0];
+          actorClient.send('play_action', {
+            cardId: safeCard.id,
+            mode: 'keep',
+          });
+        }
+        curr = (
+          await c1.nextMessage(
+            (m) =>
+              m.type === 'state_update' &&
+              ((m.state as TabletopStateShape).phase !== 'action' ||
+                (m.state as TabletopStateShape).lastTabletopEvent?.seq !==
+                  curr.lastTabletopEvent?.seq)
+          )
+        ).state as TabletopStateShape;
+      }
+
+      assert.equal(curr.phase, 'sell');
+      if (usedActionCard) {
+        assert.ok(curr.discardedMarketCount >= 1, 'Kartu aksi terpakai wajib masuk Pile Discard');
+        assert.ok(curr.lastDiscardedMarketCard !== null);
+      }
+
+      // Semua pemain konfirmasi Fase Jual -> masuk Fase Ekonomi Minggu 1
+      c1.send('submit_sell', { orders: {} });
+      c2.send('submit_sell', { orders: {} });
+      c3.send('submit_sell', { orders: {} });
+
+      const econState = (
+        await c1.nextMessage(
+          (m) => m.type === 'state_update' && (m.state as TabletopStateShape).phase === 'economy'
+        )
+      ).state as TabletopStateShape;
+
+      // Setelah Fase Ekonomi Minggu 1, tumpukan abu-abu tiap sektor berkurang dari 6 -> 5 dan discard ekonomi = 4!
+      for (const sec of ['keuangan', 'konsumer', 'agrikultur', 'tambang']) {
+        assert.equal(econState.economySectorStackCounts[sec], 5);
+      }
+      assert.equal(econState.discardedEconomyCount, 4);
+    } finally {
+      c1.close();
+      c2.close();
+      c3.close();
+      await app.close();
+    }
+  });
 });
+
 
 
 

@@ -8,6 +8,7 @@ import {
   TROPHY_ICON_URL,
   getSectorIconImg,
 } from './fx.js';
+import { COIN_VECTOR_URLS, ECONOMY_CARD_BACK_URL } from './tabletopFx.js';
 import { getLiveTimerValues, renderModalTimerBadgeHtml } from './timerUi.js';
 import {
   ASSET_COLORS,
@@ -95,7 +96,7 @@ export function renderPhaseStage(container, state, metadata, uiDraft, handlers) 
   }
 }
 
-/* ==================== FASE 0: PILIH KARTU URUTAN (1–N) ==================== */
+/* ==================== FASE 0: PILIH KARTU URUTAN (1–N) · 3D INTERAKTIF ==================== */
 function renderOrderDrawHtml(state) {
   const me = state.me;
   const total = state.players.length;
@@ -108,7 +109,7 @@ function renderOrderDrawHtml(state) {
         <div>
           <h2>Pilih Kartu Urutan Awal (1–${total})</h2>
           <p class="muted-text">
-            Pilih 1 kartu tertutup di bawah secara acak. Angka yang lebih kecil menjadi urutan lebih awal dan memenangkan <strong>tie-breaker</strong> jika jumlah koin Bidding Minggu 1 sama!
+            Klik 1 kartu tertutup di bawah untuk membaliknya secara interaktif. Setelah semua memilih, kartu urutan dibuka serentak lalu 6 kartu Ekonomi (abu-abu) dibagikan ke bawah tiap sektor &amp; kartu Aksi (biru muda) ditarik ke meja!
           </p>
         </div>
         <span class="tag tag-gold">${pickedCount}/${total} Terpilih</span>
@@ -120,14 +121,14 @@ function renderOrderDrawHtml(state) {
           <div class="turn-banner is-my-turn">
             <div>
               <strong>Kartu urutanmu sudah dipilih!</strong>
-              <div style="font-size:0.84rem; opacity:0.9;">Semua kartu akan dibuka serentak setelah pemain lain selesai memilih...</div>
+              <div style="font-size:0.84rem; opacity:0.9;">Semua kartu akan dibalik serentak begitu pemain lain selesai memilih...</div>
             </div>
           </div>
         `
           : `
           <div class="turn-banner">
             <strong>Silakan klik salah satu kartu tertutup di bawah!</strong>
-            <span class="tag tag-emerald">Angka Rahasia 1–${total}</span>
+            <span class="tag tag-emerald">Animasi Flip 3D · 1–${total}</span>
           </div>
         `
       }
@@ -147,20 +148,29 @@ function renderOrderDrawHtml(state) {
             return `
               <button
                 type="button"
-                class="order-card btn-pick-order-card ${isPicked ? 'is-picked' : ''} ${isMine ? 'is-mine' : ''}"
+                class="order-flip-card btn-pick-order-card ${isPicked ? 'is-flipped is-picked' : 'is-unflipped'} ${isMine ? 'is-mine' : ''}"
                 data-slot-index="${slot.slotIndex}"
                 ${canPick ? '' : 'disabled'}
               >
-                <div class="order-card-label">Kartu ${letter}</div>
-                <div class="order-card-emblem">${isPicked ? '✓' : '?'}</div>
-                <div class="order-card-status">
-                  ${
-                    isMine
-                      ? '<span class="tag tag-gold">Pilihanmu</span>'
-                      : isPicked
-                      ? `<span class="order-picker-pill"><span class="avatar-circle" style="width:20px; height:20px; font-size:0.68rem; background:${esc(slot.pickedByColor)}">${esc(initial)}</span> ${esc(slot.pickedByName)}</span>`
-                      : '<span>Klik untuk Pilih</span>'
-                  }
+                <div class="order-flip-inner">
+                  <div class="order-flip-back">
+                    <span class="order-card-label">Kartu ${letter}</span>
+                    <span class="order-flip-badge">?</span>
+                    <span class="order-flip-hint">${canPick ? 'Klik untuk Balik' : 'Tertutup'}</span>
+                  </div>
+                  <div class="order-flip-front ${isMine ? 'is-mine-front' : ''}">
+                    <span class="order-card-label">Kartu ${letter}</span>
+                    <span class="order-flip-check">${isMine ? '★' : '✓'}</span>
+                    <div class="order-card-status">
+                      ${
+                        isMine
+                          ? '<span class="tag tag-gold">Pilihanmu</span>'
+                          : isPicked
+                          ? `<span class="order-picker-pill"><span class="avatar-circle" style="width:20px; height:20px; font-size:0.68rem; background:${esc(slot.pickedByColor)}">${esc(initial)}</span> ${esc(slot.pickedByName)}</span>`
+                          : ''
+                      }
+                    </div>
+                  </div>
                 </div>
               </button>
             `;
@@ -174,8 +184,15 @@ function renderOrderDrawHtml(state) {
 function bindOrderDrawEvents(container, handlers) {
   container.querySelectorAll('.btn-pick-order-card').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (btn.disabled) return;
       const slotIndex = Number(btn.getAttribute('data-slot-index'));
-      handlers.onPickOrderCard(slotIndex);
+      // Langsung putar kartu 3D secara interaktif di UI saat diklik!
+      btn.classList.remove('is-unflipped');
+      btn.classList.add('is-flipped', 'is-mine');
+      btn.disabled = true;
+      window.setTimeout(() => {
+        handlers.onPickOrderCard(slotIndex);
+      }, 240);
     });
   });
 }
@@ -200,6 +217,7 @@ function renderMarketCardTile(state, card, actionsMeta, options = {}) {
       type="button"
       class="market-card is-tabletop ${interactive ? 'btn-pick-market-card' : ''}"
       data-card-id="${esc(card.id)}"
+      data-market-card-id="${esc(card.id)}"
       ${interactive ? '' : 'disabled'}
     >
       <div class="market-card-band" style="background:${ASSET_COLORS[card.sector]}">
@@ -239,7 +257,15 @@ function renderBiddingHtml(state, metadata, uiDraft) {
   const actionsMeta = metadata?.actions ?? {};
   const gridCols = getMarketGridCols(state.marketCards.length);
 
-  const presets = [1, 2, 3, 4, 5].filter((v) => v >= minBid && v <= maxBid);
+  const presets = [1, 2, 5, 10].filter((v) => v >= minBid && v <= maxBid);
+  if (presets.length < 3) {
+    for (const extra of [3, 4]) {
+      if (extra >= minBid && extra <= maxBid && !presets.includes(extra)) {
+        presets.push(extra);
+      }
+    }
+    presets.sort((a, b) => a - b);
+  }
 
   return `
     <div class="surface-card stage-card tabletop-one-screen-card">
@@ -248,7 +274,7 @@ function renderBiddingHtml(state, metadata, uiDraft) {
           <h2>Fase 1 · Bidding &amp; Meja Bursa · M${state.week}</h2>
           <span class="tag tag-gold">Min Bid ${minBid}</span>
           <span class="tag tag-emerald">${state.marketCards.length} Kartu Terbuka</span>
-          <span class="muted-text tabletop-hint-inline">Intip kartu sebelum mengunci bid (masuk bank)</span>
+          <span class="muted-text tabletop-hint-inline">Kartu ditarik dari Deck Aksi (biru muda) sebelum Bidding</span>
         </div>
 
         <div class="bid-status-inline">
@@ -306,17 +332,19 @@ function renderBiddingHtml(state, metadata, uiDraft) {
 
             <div class="quick-chips">
               ${presets
-                .map(
-                  (v) => `
+                .map((v) => {
+                  const coinSvg = COIN_VECTOR_URLS[v];
+                  return `
                   <button
                     type="button"
                     class="btn btn-sm ${currentVal === v ? 'btn-primary' : 'btn-secondary'} btn-bid-preset"
                     data-val="${v}"
                   >
-                    ${v}
+                    ${coinSvg ? `<img src="${coinSvg}" alt="" width="16" height="16" class="coin-chip-mini" />` : ''}
+                    <span>${v}</span>
                   </button>
-                `
-                )
+                `;
+                })
                 .join('')}
             </div>
 
@@ -1476,7 +1504,7 @@ export function renderEconomySequentialBodyHtml(state, options = {}) {
               title="${isRevealed ? 'Klik untuk melihat efek kartu ini di papan harga' : 'Menunggu giliran dibuka...'}"
             >
               <div class="eco-flip-inner">
-                <div class="eco-flip-back">
+                <div class="eco-flip-back is-gray-economy-back" style="background-image:url('${ECONOMY_CARD_BACK_URL}');">
                   <div class="eco-flip-back-stack">
                     <span class="eco-flip-back-label">${esc(ASSET_NAMES[slot.sector])}</span>
                     <span class="eco-flip-back-sub">Menunggu giliran...</span>

@@ -129,20 +129,35 @@
       <header id="spec-topbar" class="game-topbar"></header>
 
       <main class="tabletop-main">
-        <!-- 5-Column Price Track Board -->
-        <section id="spec-price-board" class="price-board" aria-label="Papan Harga Saham"></section>
+        <div class="tabletop-arena-shell" aria-label="Meja Permainan Stocklab 6 Kursi">
+          <div id="spec-tt-bandar-slot" class="tt-bandar-slot"></div>
 
-        <!-- Judge Audit Strip (Only visible in authenticated Judge mode when projector shield is OFF) -->
-        <section id="spec-judge-panel" class="hidden" style="margin-bottom:18px;"></section>
+          <div class="tt-middle-row">
+            <aside id="spec-tt-seats-left" class="tt-side-seats is-left" aria-label="Kursi Kiri"></aside>
 
-        <!-- Two-Column Workspace -->
-        <div class="workspace-grid">
-          <section id="spec-stage" class="phase-stage" aria-label="Status Pertandingan"></section>
+            <div class="tt-felt-surface">
+              <div class="tt-felt-inner-ring" aria-hidden="true"></div>
+              <div class="tt-felt-center">
+                <!-- 5-Column Price Track Board + 6-Card Gray Economy Stacks -->
+                <section id="spec-price-board" class="price-board" aria-label="Papan Harga Saham"></section>
 
-          <aside class="side-column">
-            <section id="spec-players" class="surface-card players-panel" aria-label="Daftar Pemain"></section>
-            <section id="spec-logs" class="surface-card log-panel" aria-label="Audit Log Pertandingan"></section>
-          </aside>
+                <!-- Judge Audit Strip (Only visible in authenticated Judge mode when projector shield is OFF) -->
+                <section id="spec-judge-panel" class="hidden" style="margin-bottom:10px;"></section>
+
+                <!-- Active Broadcast Stage -->
+                <section id="spec-stage" class="phase-stage" aria-label="Status Pertandingan"></section>
+              </div>
+            </div>
+
+            <aside id="spec-tt-seats-right" class="tt-side-seats is-right" aria-label="Kursi Kanan"></aside>
+          </div>
+
+          <div id="spec-tt-seat-bottom" class="tt-seat-bottom-slot"></div>
+        </div>
+
+        <div class="tabletop-below-row">
+          <section id="spec-players" class="surface-card players-panel" aria-label="Daftar Pemain"></section>
+          <section id="spec-logs" class="surface-card log-panel" aria-label="Audit Log Pertandingan"></section>
         </div>
       </main>
     </section>

@@ -279,6 +279,34 @@ export interface PublicPhaseTimer {
   serverNow: number;
 }
 
+export interface TabletopCoinTransfer {
+  from: 'bank' | string;
+  to: 'bank' | string;
+  amount: number;
+  reason: string;
+}
+
+export interface TabletopAnimationEvent {
+  seq: number;
+  kind:
+    | 'order_revealed'
+    | 'bidding_resolved'
+    | 'card_kept'
+    | 'action_used'
+    | 'debt_taken'
+    | 'shares_sold'
+    | 'economy_resolved';
+  actorPlayerId?: string;
+  actorName?: string;
+  targetPlayerId?: string;
+  targetName?: string;
+  card?: MarketCard;
+  secondaryCards?: MarketCard[];
+  targetSectors?: SectorId[];
+  headline: string;
+  coinTransfers: TabletopCoinTransfer[];
+}
+
 export interface GameState {
   roomCode: string;
   hostId: string;
@@ -299,10 +327,13 @@ export interface GameState {
   discardedMarketCards: MarketCard[];
   economyDeck: EconomyCard[];
   discardedEconomyCards: EconomyCard[];
+  economySectorStackCounts: Record<SectorId, number>;
   orderDrawSlots: OrderDrawSlot[];
   initialOrderResults: OrderDrawResultEntry[];
   lastBiddingResults: BiddingResultEntry[];
   lastEconomySummary: EconomySummary | null;
+  eventSeq: number;
+  lastTabletopEvent: TabletopAnimationEvent | null;
   logs: GameLogEntry[];
   finalStandings: FinalStanding[];
 }
@@ -382,10 +413,15 @@ export interface PublicGameState {
   marketCards: MarketCard[];
   marketDeckCount: number;
   economyDeckCount: number;
+  discardedMarketCount: number;
+  discardedEconomyCount: number;
+  lastDiscardedMarketCard: MarketCard | null;
+  economySectorStackCounts: Record<SectorId, number>;
   orderDrawSlots: PublicOrderDrawSlot[];
   initialOrderResults: OrderDrawResultEntry[];
   lastBiddingResults: BiddingResultEntry[];
   lastEconomySummary: EconomySummary | null;
+  lastTabletopEvent: TabletopAnimationEvent | null;
   players: PublicPlayerView[];
   me: {
     id: string;

@@ -34,6 +34,8 @@ import {
   playClick,
   toggleSoundMuted,
 } from './sfx.js';
+import { renderSixSeatTabletopFrame } from './tabletop.js';
+import { runPostRenderTabletopAnimations } from './tabletopFx.js';
 import {
   refreshTimerDom,
   startTimerTicker,
@@ -77,6 +79,10 @@ const els = {
   btnJoinRoom: document.getElementById('btn-join-room'),
   btnRulesEntry: document.getElementById('btn-rules-entry'),
   gameTopbar: document.getElementById('game-topbar'),
+  ttBandarSlot: document.getElementById('tt-bandar-slot'),
+  ttSeatsLeft: document.getElementById('tt-seats-left'),
+  ttSeatsRight: document.getElementById('tt-seats-right'),
+  ttSeatBottom: document.getElementById('tt-seat-bottom'),
   priceBoard: document.getElementById('price-board'),
   hostJudgePanel: document.getElementById('host-judge-panel'),
   phaseStage: document.getElementById('phase-stage'),
@@ -236,6 +242,9 @@ function handleStateUpdate(nextState) {
   currentState = nextState;
   syncEconomyPlayback(() => currentState, renderAll);
   renderAll();
+  window.requestAnimationFrame(() => {
+    runPostRenderTabletopAnimations(prevState, nextState);
+  });
   if (!(nextState.lastEconomySummary?.steps?.length > 0)) {
     triggerPendingCardFlipElements(els.phaseStage);
   }
@@ -412,6 +421,19 @@ function renderAll() {
       currentState,
       uiDraft.projectorShield
     );
+    renderSixSeatTabletopFrame(
+      {
+        bandarContainer: els.ttBandarSlot,
+        leftSeatsContainer: els.ttSeatsLeft,
+        rightSeatsContainer: els.ttSeatsRight,
+        bottomSeatContainer: els.ttSeatBottom,
+      },
+      sidebarState,
+      {
+        hideMyCoins: false,
+        isJudgeView: !uiDraft.projectorShield,
+      }
+    );
     renderPlayersPanel(els.playersPanel, sidebarState);
     renderLogPanel(els.logPanel, sidebarState);
     refreshTimerDom();
@@ -448,6 +470,20 @@ function renderAll() {
         if (ok) sendWs('take_debt');
       },
       onOpenRules: openRulesModal,
+    }
+  );
+
+  renderSixSeatTabletopFrame(
+    {
+      bandarContainer: els.ttBandarSlot,
+      leftSeatsContainer: els.ttSeatsLeft,
+      rightSeatsContainer: els.ttSeatsRight,
+      bottomSeatContainer: els.ttSeatBottom,
+    },
+    currentState,
+    {
+      hideMyCoins: uiDraft.hideCoins,
+      isJudgeView: false,
     }
   );
 
