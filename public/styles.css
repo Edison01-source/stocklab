@@ -7752,3 +7752,50 @@ body {
     max-height: 50vh;
   }
 }
+
+/* ================= BOT DIFFICULTY CONTROLS (LOBBY) ================= */
+.bot-add-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: var(--surface-elevated);
+  border: 1px solid rgba(20, 37, 31, 0.1);
+}
+
+.bot-add-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.bot-diff-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(20, 37, 31, 0.05);
+}
+
+.roster-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.select-bot-diff {
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(20, 37, 31, 0.18);
+  background: var(--surface);
+  color: var(--ink-primary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+

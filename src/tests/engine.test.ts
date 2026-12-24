@@ -27,8 +27,15 @@ import {
   submitBid,
   submitSellOrder,
   takeDebt,
+  updateBotDifficulty,
   updateTimerConfig,
 } from '../server/engine.ts';
+import {
+  runBotActionTurn,
+  runBotBid,
+  runBotPickOrderCard,
+  runBotSell,
+} from '../server/bot.ts';
 
 function makeDeterministicRng(seed = 42): () => number {
   let s = seed;
@@ -1112,4 +1119,145 @@ describe('Full Market Log Preservation & Post-Game Delivery', () => {
     assert.equal(endView.logs[0].text, 'Catatan uji #300');
   });
 });
+
+describe('Bot AI Difficulty Levels (Easy, Medium, Hard)', () => {
+  it('supports setting and updating bot difficulty in lobby and rejects invalid updates', () => {
+    const { state } = createInitialGameState('BOT1', 'Host');
+    const b1 = addPlayerToLobby(state, 'Bot Easy', true, 'easy');
+    const b2 = addPlayerToLobby(state, 'Bot Pro', true, 'hard');
+    assert.equal(b1.botDifficulty, 'easy');
+    assert.equal(b2.botDifficulty, 'hard');
+
+    updateBotDifficulty(state, b1.id, 'medium');
+    assert.equal(b1.botDifficulty, 'medium');
+
+    // Pemain manusia tidak boleh diubah level bot-nya
+    assert.throws(
+      () => updateBotDifficulty(state, state.hostId, 'hard'),
+      /Hanya pemain Bot AI/
+    );
+
+    // Tidak boleh mengubah level setelah game dimulai
+    startGame(state, makeDeterministicRng(99));
+    assert.throws(
+      () => updateBotDifficulty(state, b1.id, 'easy'),
+      /saat berada di lobby/
+    );
+  });
+
+  it('Hard bot uses peeked purple cards smartly in Sell phase (holds Buyback/Split, dumps Crash & Restrukturisasi > 5)', () => {
+    const { state } = createInitialGameState('BOT2', 'Host');
+    const hardBot = addPlayerToLobby(state, 'Bot Pro', true, 'hard');
+    addPlayerToLobby(state, 'Bot Easy', true, 'easy');
+    startGame(state, makeDeterministicRng(55));
+    for (let i = 0; i < state.players.length; i++) {
+      pickOrderCard(state, state.players[i].id, i);
+    }
+    for (const p of state.players) {
+      submitBid(state, p.id, 1);
+    }
+
+    state.phase = 'sell';
+    state.sectorOrder = ['keuangan', 'konsumer', 'agrikultur', 'tambang'];
+    // Keuangan harga 8 (index 5? cek track: [1,3,4,5,6,7,9] -> index 5 = 7, index 6 = 9)
+    // Konsumer track: [1,2,3,4,5,6,7,8] -> index 7 = 8 (1 langkah lagi Split!), index 0 = 1 (Anjlok -> Crash!)
+    state.sectorTrackIndices = {
+      keuangan: 6, // harga 9 -> peek Buyback (harus ditahan!)
+      konsumer: 7, // harga 8 -> peek Naik (+1 -> Stock Split x2! harus ditahan!)
+      agrikultur: 0, // harga 1 -> peek Anjlok (-1 -> Stock Crash! wajib dijual!)
+      tambang: 2, // harga 5
+    };
+    hardBot.shares = { keuangan: 2, konsumer: 2, agrikultur: 3, tambang: 0, reksadana: 0 };
+    hardBot.coins = 10;
+    hardBot.peekedEconomy = [
+      {
+        slotIndex: 0,
+        sector: 'keuangan',
+        card: {
+          id: 'eco_bb',
+          color: 'ungu',
+          type: 'buyback',
+          title: 'Buyback',
+          shortEffect: '+1 lalu Jual Paksa',
+          description: '',
+        },
+      },
+      {
+        slotIndex: 1,
+        sector: 'konsumer',
+        card: {
+          id: 'eco_naik',
+          color: 'hijau',
+          type: 'naik',
+          title: 'Naik',
+          shortEffect: '+1',
+          description: '',
+        },
+      },
+      {
+        slotIndex: 2,
+        sector: 'agrikultur',
+        card: {
+          id: 'eco_anjlok',
+          color: 'merah',
+          type: 'anjlok',
+          title: 'Anjlok',
+          shortEffect: '-1',
+          description: '',
+        },
+      },
+    ];
+
+    runBotSell(state, hardBot);
+    assert.equal(hardBot.shares.keuangan, 2, 'Hard bot wajib menahan Keuangan sebelum Buyback');
+    assert.equal(hardBot.shares.konsumer, 2, 'Hard bot wajib menahan Konsumer sebelum Stock Split');
+    assert.equal(hardBot.shares.agrikultur, 0, 'Hard bot wajib menjual Agrikultur sebelum Stock Crash');
+  });
+
+  it('completes 60 full 6-week Easy vs Medium vs Hard matches cleanly with zero errors', () => {
+    const scoreSum = { easy: 0, medium: 0, hard: 0 };
+    const winCount = { easy: 0, medium: 0, hard: 0 };
+
+    for (let g = 0; g < 60; g++) {
+      const rng = makeDeterministicRng(1000 + g * 31);
+      const { state } = createInitialGameState(`BM${g}`, 'Bot Easy', { hostOnly: true });
+      const bEasy = addPlayerToLobby(state, 'Bot Santai', true, 'easy');
+      const bMed = addPlayerToLobby(state, 'Bot Standar', true, 'medium');
+      const bHard = addPlayerToLobby(state, 'Bot Pro', true, 'hard');
+      startGame(state, rng);
+
+      while (state.phase !== 'game_over') {
+        if (state.phase === 'order_draw') {
+          for (const p of state.players) runBotPickOrderCard(state, p);
+        } else if (state.phase === 'bidding') {
+          for (const p of state.players) runBotBid(state, p);
+        } else if (state.phase === 'action') {
+          const active = state.players.find((p) => p.id === getActivePlayerId(state));
+          assert.ok(active);
+          runBotActionTurn(state, active);
+        } else if (state.phase === 'sell') {
+          for (const p of state.players) runBotSell(state, p);
+        } else if (state.phase === 'economy') {
+          confirmEconomyContinue(state, state.hostId, true, rng);
+        }
+      }
+
+      for (const row of state.finalStandings) {
+        if (row.playerId === bEasy.id) scoreSum.easy += row.finalScore;
+        else if (row.playerId === bMed.id) scoreSum.medium += row.finalScore;
+        else if (row.playerId === bHard.id) scoreSum.hard += row.finalScore;
+      }
+      const winnerId = state.finalStandings[0].playerId;
+      if (winnerId === bEasy.id) winCount.easy++;
+      else if (winnerId === bMed.id) winCount.medium++;
+      else if (winnerId === bHard.id) winCount.hard++;
+    }
+
+    assert.ok(
+      scoreSum.hard > scoreSum.easy,
+      `Expected Hard (${(scoreSum.hard / 60).toFixed(1)}) > Easy (${(scoreSum.easy / 60).toFixed(1)})`
+    );
+  });
+});
+
 

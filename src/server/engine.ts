@@ -1,8 +1,10 @@
 import crypto from 'node:crypto';
 import {
   ASSET_IDS,
+  BOT_DIFFICULTY_META,
   DEBT_PRINCIPAL,
   DEBT_REPAYMENT,
+  DEFAULT_BOT_DIFFICULTY,
   INITIAL_COINS,
   MAX_DEBTS_PER_PLAYER,
   MAX_PLAYERS,
@@ -15,11 +17,13 @@ import {
   cloneTimerPreset,
   createEconomyDeck,
   createMarketDeck,
+  normalizeBotDifficulty,
 } from '../shared/constants.ts';
 import type {
   ActionPlayPayload,
   AssetId,
   BiddingResultEntry,
+  BotDifficulty,
   EconomyCard,
   EconomyEventItem,
   EconomyExecutionStep,
@@ -146,7 +150,8 @@ export function pushLog(
 export function createPlayer(
   name: string,
   index: number,
-  isBot = false
+  isBot = false,
+  botDifficulty?: BotDifficulty
 ): PlayerState {
   const botId = isBot ? ++globalBotSeq : 0;
   return {
@@ -157,6 +162,7 @@ export function createPlayer(
       : crypto.randomBytes(12).toString('hex'),
     avatarColor: PLAYER_AVATAR_COLORS[index % PLAYER_AVATAR_COLORS.length],
     isBot,
+    botDifficulty: isBot ? normalizeBotDifficulty(botDifficulty) : undefined,
     connected: true,
     coins: INITIAL_COINS,
     debts: 0,
@@ -376,7 +382,8 @@ export function createInitialGameState(
 export function addPlayerToLobby(
   state: GameState,
   name: string,
-  isBot = false
+  isBot = false,
+  botDifficulty?: BotDifficulty
 ): PlayerState {
   if (state.phase !== 'lobby') {
     throw new Error('Permainan sudah dimulai. Tidak bisa bergabung lagi.');
@@ -395,12 +402,38 @@ export function addPlayerToLobby(
     throw new Error(`Nama "${cleanName}" sudah dipakai di room ini.`);
   }
 
-  const player = createPlayer(cleanName, state.players.length, isBot);
+  const resolvedDiff = isBot ? normalizeBotDifficulty(botDifficulty) : undefined;
+  const player = createPlayer(cleanName, state.players.length, isBot, resolvedDiff);
   state.players.push(player);
   state.turnOrder.push(player.id);
+  const botTag = resolvedDiff
+    ? ` (Bot · ${BOT_DIFFICULTY_META[resolvedDiff].shortLabel})`
+    : '';
+  pushLog(state, `${player.name}${botTag} bergabung ke room.`, 'neutral');
+  return player;
+}
+
+export function updateBotDifficulty(
+  state: GameState,
+  targetPlayerId: string,
+  difficulty: BotDifficulty
+): PlayerState {
+  if (state.phase !== 'lobby') {
+    throw new Error('Level kesulitan bot hanya dapat diubah saat berada di lobby.');
+  }
+  const player = state.players.find((p) => p.id === targetPlayerId);
+  if (!player) {
+    throw new Error('Bot tidak ditemukan di room ini.');
+  }
+  if (!player.isBot) {
+    throw new Error('Hanya pemain Bot AI yang memiliki level kesulitan.');
+  }
+  const nextDiff = normalizeBotDifficulty(difficulty);
+  if (player.botDifficulty === nextDiff) return player;
+  player.botDifficulty = nextDiff;
   pushLog(
     state,
-    `${player.name}${isBot ? ' (Bot)' : ''} bergabung ke room.`,
+    `Level ${player.name} diubah ke ${BOT_DIFFICULTY_META[nextDiff].label}.`,
     'neutral'
   );
   return player;
@@ -2396,6 +2429,7 @@ function finalizeGame(state: GameState): void {
       playerName: p.name,
       avatarColor: p.avatarColor,
       isBot: p.isBot,
+      botDifficulty: p.isBot ? p.botDifficulty ?? DEFAULT_BOT_DIFFICULTY : undefined,
       cashCoins: p.coins,
       portfolioValue,
       sharesBreakdown: breakdown,
@@ -2475,6 +2509,7 @@ export function getPublicGameStateForPlayer(
       name: p.name,
       avatarColor: p.avatarColor,
       isBot: p.isBot,
+      botDifficulty: p.isBot ? p.botDifficulty ?? DEFAULT_BOT_DIFFICULTY : undefined,
       connected: p.connected,
       isHost: state.hostIsPlaying && p.id === state.hostId,
       shares: { ...p.shares },
@@ -2763,6 +2798,7 @@ export function getJudgeGameState(state: GameState): JudgeGameState {
       name: p.name,
       avatarColor: p.avatarColor,
       isBot: p.isBot,
+      botDifficulty: p.isBot ? p.botDifficulty ?? DEFAULT_BOT_DIFFICULTY : undefined,
       connected: p.connected,
       turnRank: state.turnOrder.indexOf(p.id) + 1,
       coins: p.coins,

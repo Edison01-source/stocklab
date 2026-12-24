@@ -65,6 +65,7 @@ const uiDraft = {
   hideCoins: false,
   lastPhaseWeekKey: '',
   activeRulesTab: 'flow',
+  selectedBotDifficulty: 'medium',
   logModalState: { weekFilter: 'all', search: '', newestFirst: false },
   openCardId: null,
   cardModalState: {},
@@ -344,15 +345,28 @@ function renderAll() {
     els.viewLobby.classList.remove('hidden');
     els.viewGame.classList.add('hidden');
 
-    renderLobbyView(els.viewLobby, currentState, networkInfo, {
-      onOpenRules: openRulesModal,
-      onLeaveRoom: leaveCurrentRoom,
-      onAddBot: () => sendWs('add_bot'),
-      onRemovePlayer: (targetPlayerId) =>
-        sendWs('remove_player', { targetPlayerId }),
-      onUpdateTimerConfig: (cfg) => sendWs('update_timer_config', cfg),
-      onStartGame: () => sendWs('start_game'),
-    });
+    renderLobbyView(
+      els.viewLobby,
+      currentState,
+      networkInfo,
+      {
+        onOpenRules: openRulesModal,
+        onLeaveRoom: leaveCurrentRoom,
+        onSelectBotDifficulty: (difficulty) => {
+          uiDraft.selectedBotDifficulty = difficulty;
+          renderAll();
+        },
+        onAddBot: (difficulty) =>
+          sendWs('add_bot', { difficulty: difficulty ?? uiDraft.selectedBotDifficulty }),
+        onUpdateBotDifficulty: (targetPlayerId, difficulty) =>
+          sendWs('update_bot_difficulty', { targetPlayerId, difficulty }),
+        onRemovePlayer: (targetPlayerId) =>
+          sendWs('remove_player', { targetPlayerId }),
+        onUpdateTimerConfig: (cfg) => sendWs('update_timer_config', cfg),
+        onStartGame: () => sendWs('start_game'),
+      },
+      { selectedBotDifficulty: uiDraft.selectedBotDifficulty }
+    );
     return;
   }
 

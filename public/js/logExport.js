@@ -1,4 +1,11 @@
-import { ASSET_NAMES, copyToClipboard, esc, getAssetPrice, showToast } from './utils.js';
+import {
+  ASSET_NAMES,
+  copyToClipboard,
+  esc,
+  getAssetPrice,
+  getBotDifficultyLabel,
+  showToast,
+} from './utils.js';
 
 const SHORT_PHASE_LABELS = {
   lobby: 'Lobby',
@@ -101,7 +108,7 @@ export function buildFullLogText(state) {
   if (data.finalStandings.length > 0) {
     lines.push('--- KLASEMEN AKHIR ---');
     for (const row of data.finalStandings) {
-      const tag = row.isBot ? ' [Bot]' : '';
+      const tag = row.isBot ? ` [Bot ${getBotDifficultyLabel(row.botDifficulty)}]` : '';
       const sharesText =
         row.sharesBreakdown && row.sharesBreakdown.length > 0
           ? row.sharesBreakdown

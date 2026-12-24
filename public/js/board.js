@@ -14,6 +14,7 @@ import {
   ASSET_SHORT,
   PHASE_LABELS,
   esc,
+  renderBotTagHtml,
 } from './utils.js';
 
 function renderSectorEconomyStackHtml(sectorId, stackCount, compact = false) {
@@ -471,7 +472,6 @@ export function renderPlayersPanel(container, state) {
               : '<span class="player-meta-pill is-secret" title="Koin disembunyikan oleh server">Koin Rahasia</span>';
 
           const avatarInitial = p.name.replace(/^Bot\s+/i, '').slice(0, 1).toUpperCase() || '?';
-          const botLabel = p.isBot && !/^Bot\s+/i.test(p.name) ? ' · Bot' : '';
 
           return `
             <div class="player-tile ${isActive ? 'is-active' : ''} ${isMe ? 'is-me' : ''}">
@@ -481,11 +481,12 @@ export function renderPlayersPanel(container, state) {
                   ${esc(avatarInitial)}
                 </span>
                 <div class="player-identity">
-                  <div class="player-name-line" title="${esc(p.name)}${isMe ? ' (Kamu)' : ''}${botLabel}">
-                    ${esc(p.name)}${isMe ? ' (Kamu)' : ''}${botLabel}
+                  <div class="player-name-line" title="${esc(p.name)}${isMe ? ' (Kamu)' : ''}">
+                    ${esc(p.name)}${isMe ? ' (Kamu)' : ''}
                   </div>
                   <div class="player-meta-line">
                     ${coinText}
+                    ${p.isBot ? renderBotTagHtml(p) : ''}
                     ${p.debts > 0 ? `<span class="player-meta-pill is-debt">Utang ${p.debts}</span>` : ''}
                     ${statusBadge}
                   </div>

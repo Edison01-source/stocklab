@@ -91,12 +91,15 @@ export interface PeekedEconomyItem {
   card: EconomyCard;
 }
 
+export type BotDifficulty = 'easy' | 'medium' | 'hard';
+
 export interface PlayerState {
   id: string;
   name: string;
   reconnectToken: string;
   avatarColor: string;
   isBot: boolean;
+  botDifficulty?: BotDifficulty;
   connected: boolean;
   coins: number;
   debts: number;
@@ -246,6 +249,7 @@ export interface FinalStanding {
   playerName: string;
   avatarColor: string;
   isBot: boolean;
+  botDifficulty?: BotDifficulty;
   cashCoins: number;
   portfolioValue: number;
   sharesBreakdown: Array<{
@@ -377,6 +381,7 @@ export interface PublicPlayerView {
   name: string;
   avatarColor: string;
   isBot: boolean;
+  botDifficulty?: BotDifficulty;
   connected: boolean;
   isHost: boolean;
   shares: Record<AssetId, number>;
@@ -476,6 +481,7 @@ export interface JudgePlayerAudit {
   name: string;
   avatarColor: string;
   isBot: boolean;
+  botDifficulty?: BotDifficulty;
   connected: boolean;
   turnRank: number;
   coins: number;

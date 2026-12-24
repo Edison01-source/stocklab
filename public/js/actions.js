@@ -21,6 +21,7 @@ import {
   ECO_COLOR_LABELS,
   esc,
   getAssetPrice,
+  renderBotTagHtml,
 } from './utils.js';
 
 const SECTOR_IDS = ['keuangan', 'konsumer', 'agrikultur', 'tambang'];
@@ -1839,7 +1840,7 @@ function renderGameOverHtml(state) {
                     </div>
                     <div style="font-weight:700; font-size:1.02rem;">
                       ${esc(row.playerName)}
-                      ${row.isBot ? '<span class="tag tag-blue">Bot</span>' : ''}
+                      ${row.isBot ? renderBotTagHtml(row) : ''}
                     </div>
                     <div style="display:flex; align-items:center; gap:6px; font-family:var(--font-mono); font-size:1.12rem; font-weight:700;">
                       <img src="${COIN_ICON_URL}" alt="" width="18" height="18" />
@@ -1885,7 +1886,7 @@ function renderGameOverHtml(state) {
                     <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                       <strong>${esc(row.playerName)}</strong>
                       ${meta ? `<span class="tag tag-podium-${row.rank}">${esc(meta.title)}</span>` : ''}
-                      ${row.isBot ? '<span class="tag tag-blue">Bot</span>' : ''}
+                      ${row.isBot ? renderBotTagHtml(row) : ''}
                     </div>
                     <div style="font-size:0.75rem; color:var(--ink-muted); margin-top:2px;">
                       ${

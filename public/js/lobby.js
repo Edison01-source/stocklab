@@ -1,10 +1,17 @@
-import { copyToClipboard, esc } from './utils.js';
+import {
+  BOT_DIFFICULTY_DESCS,
+  BOT_DIFFICULTY_LABELS,
+  copyToClipboard,
+  esc,
+  renderBotTagHtml,
+} from './utils.js';
 
-export function renderLobbyView(container, state, networkInfo, handlers) {
+export function renderLobbyView(container, state, networkInfo, handlers, options = {}) {
   const me = state.me;
   const isHost = Boolean(me?.isHost || state.isHostViewer);
   const count = state.players.length;
   const canStart = count >= 3 && count <= 5;
+  const selectedBotDiff = options.selectedBotDifficulty ?? 'medium';
 
   const baseLanUrls = networkInfo?.lanUrls ?? [];
   const currentOrigin = window.location.origin;
@@ -264,16 +271,35 @@ export function renderLobbyView(container, state, networkInfo, handlers) {
                             ${esc(p.name)}
                             ${p.id === me?.id ? '<span class="tag tag-emerald">Kamu</span>' : ''}
                           </div>
-                          <div style="display:flex; gap:6px; margin-top:2px;">
+                          <div style="display:flex; gap:6px; margin-top:2px; flex-wrap:wrap;">
                             ${p.isHost ? '<span class="tag tag-gold">Host</span>' : ''}
-                            ${p.isBot ? '<span class="tag tag-blue">Bot AI</span>' : ''}
+                            ${p.isBot ? renderBotTagHtml(p) : ''}
                             ${!p.connected && !p.isBot ? '<span class="tag tag-red">Terputus</span>' : ''}
                           </div>
                         </div>
                       </div>
                       ${
                         isHost && !p.isHost
-                          ? `<button class="btn btn-ghost btn-sm btn-remove-player" data-player-id="${esc(p.id)}" type="button">Hapus</button>`
+                          ? `
+                          <div class="roster-actions-row">
+                            ${
+                              p.isBot
+                                ? `
+                                <select
+                                  class="select-bot-diff"
+                                  data-player-id="${esc(p.id)}"
+                                  aria-label="Level kesulitan ${esc(p.name)}"
+                                >
+                                  <option value="easy" ${(p.botDifficulty ?? 'medium') === 'easy' ? 'selected' : ''}>Mudah</option>
+                                  <option value="medium" ${(p.botDifficulty ?? 'medium') === 'medium' ? 'selected' : ''}>Sedang</option>
+                                  <option value="hard" ${(p.botDifficulty ?? 'medium') === 'hard' ? 'selected' : ''}>Sulit</option>
+                                </select>
+                              `
+                                : ''
+                            }
+                            <button class="btn btn-ghost btn-sm btn-remove-player" data-player-id="${esc(p.id)}" type="button">Hapus</button>
+                          </div>
+                        `
                           : ''
                       }
                     </div>
@@ -287,14 +313,37 @@ export function renderLobbyView(container, state, networkInfo, handlers) {
           isHost
             ? `
             <div style="display:flex; flex-direction:column; gap:10px;">
-              <button
-                id="btn-add-bot"
-                class="btn btn-secondary btn-full"
-                type="button"
-                ${count >= 5 ? 'disabled' : ''}
-              >
-                + Tambah Bot AI (Untuk Testing)
-              </button>
+              <div class="bot-add-box">
+                <div class="bot-add-head">
+                  <span style="font-size:0.8rem; font-weight:700;">Level Bot AI</span>
+                  <div class="bot-diff-pills" role="group" aria-label="Pilih level kesulitan Bot AI">
+                    ${['easy', 'medium', 'hard']
+                      .map(
+                        (lvl) => `
+                        <button
+                          type="button"
+                          class="btn btn-xs ${selectedBotDiff === lvl ? 'btn-primary' : 'btn-ghost'} btn-select-bot-diff"
+                          data-difficulty="${lvl}"
+                        >
+                          ${esc(BOT_DIFFICULTY_LABELS[lvl])}
+                        </button>
+                      `
+                      )
+                      .join('')}
+                  </div>
+                </div>
+                <p class="muted-text" style="font-size:0.75rem; margin:0;">
+                  ${esc(BOT_DIFFICULTY_DESCS[selectedBotDiff] ?? BOT_DIFFICULTY_DESCS.medium)}
+                </p>
+                <button
+                  id="btn-add-bot"
+                  class="btn btn-secondary btn-full"
+                  type="button"
+                  ${count >= 5 ? 'disabled' : ''}
+                >
+                  + Tambah Bot AI (${esc(BOT_DIFFICULTY_LABELS[selectedBotDiff] ?? 'Sedang')})
+                </button>
+              </div>
               <button
                 id="btn-start-game"
                 class="btn btn-primary btn-full"
@@ -355,6 +404,24 @@ export function renderLobbyView(container, state, networkInfo, handlers) {
     });
   });
 
+  container.querySelectorAll('.btn-select-bot-diff').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const diff = btn.getAttribute('data-difficulty');
+      if (diff && handlers.onSelectBotDifficulty) {
+        handlers.onSelectBotDifficulty(diff);
+      }
+    });
+  });
+
+  container.querySelectorAll('.select-bot-diff').forEach((select) => {
+    select.addEventListener('change', () => {
+      const targetId = select.getAttribute('data-player-id');
+      if (targetId && handlers.onUpdateBotDifficulty) {
+        handlers.onUpdateBotDifficulty(targetId, select.value);
+      }
+    });
+  });
+
   container.querySelectorAll('.btn-remove-player').forEach((btn) => {
     btn.addEventListener('click', () => {
       const targetId = btn.getAttribute('data-player-id');
@@ -362,7 +429,9 @@ export function renderLobbyView(container, state, networkInfo, handlers) {
     });
   });
 
-  container.querySelector('#btn-add-bot')?.addEventListener('click', handlers.onAddBot);
+  container.querySelector('#btn-add-bot')?.addEventListener('click', () => {
+    handlers.onAddBot?.(selectedBotDiff);
+  });
   container.querySelector('#btn-start-game')?.addEventListener('click', handlers.onStartGame);
 }
 

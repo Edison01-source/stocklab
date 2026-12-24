@@ -39,6 +39,36 @@ export const ECO_COLOR_LABELS = {
   ungu: 'Prioritas',
 };
 
+export const BOT_DIFFICULTY_LABELS = {
+  easy: 'Mudah',
+  medium: 'Sedang',
+  hard: 'Sulit',
+};
+
+export const BOT_DIFFICULTY_DESCS = {
+  easy: 'Santai & ramah pemula · bid hemat, jarang sabotase',
+  medium: 'Seimbang & kompetitif · baca peluang bursa & intipan dasar',
+  hard: 'Agresif & pro · kombo Info Bursa + Rumor + Akuisisi + kartu Ungu',
+};
+
+export const BOT_DIFFICULTY_TAG_CLASS = {
+  easy: 'tag-emerald',
+  medium: 'tag-blue',
+  hard: 'tag-red',
+};
+
+export function getBotDifficultyLabel(difficulty) {
+  return BOT_DIFFICULTY_LABELS[difficulty] ?? BOT_DIFFICULTY_LABELS.medium;
+}
+
+export function renderBotTagHtml(player, prefix = 'Bot · ') {
+  if (!player?.isBot) return '';
+  const diff = player.botDifficulty ?? 'medium';
+  const label = getBotDifficultyLabel(diff);
+  const cls = BOT_DIFFICULTY_TAG_CLASS[diff] ?? 'tag-blue';
+  return `<span class="tag ${cls}" title="${esc(BOT_DIFFICULTY_DESCS[diff] ?? '')}">${esc(prefix)}${esc(label)}</span>`;
+}
+
 export function esc(value) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')

@@ -24,6 +24,8 @@ import {
   PHASE_LABELS,
   esc,
   getAssetPrice,
+  getBotDifficultyLabel,
+  renderBotTagHtml,
   showToast,
 } from './utils.js';
 
@@ -88,7 +90,7 @@ export function exportAuditCsv(state) {
   const rows = auditRows.map((p, idx) => [
     idx + 1,
     `"${String(p.name).replace(/"/g, '""')}"`,
-    p.isBot ? 'Bot' : 'Pemain',
+    p.isBot ? `Bot (${getBotDifficultyLabel(p.botDifficulty)})` : 'Pemain',
     p.turnRank,
     p.coins,
     p.portfolioValue,
@@ -258,7 +260,7 @@ export function renderJudgeAuditPanel(container, state, projectorShield) {
                   <td style="font-family:var(--font-mono); font-weight:700;">#${idx + 1}</td>
                   <td>
                     <strong>${esc(p.name)}</strong>
-                    ${p.isBot ? '<span class="tag tag-blue">Bot</span>' : ''}
+                    ${p.isBot ? renderBotTagHtml(p) : ''}
                     ${!p.connected && !p.isBot ? '<span class="tag tag-red">Offline</span>' : ''}
                   </td>
                   <td style="font-family:var(--font-mono);">#${p.turnRank}</td>
@@ -402,7 +404,7 @@ export function renderBroadcastStage(container, state, metadata, options, handle
                         </span>
                         <strong>${esc(p.name)}</strong>
                         ${p.isHost ? '<span class="tag tag-gold">Host</span>' : ''}
-                        ${p.isBot ? '<span class="tag tag-blue">Bot</span>' : ''}
+                        ${p.isBot ? renderBotTagHtml(p) : ''}
                       </div>
                       <span class="tag ${p.connected ? 'tag-emerald' : 'tag-red'}">
                         ${p.connected ? 'Online' : 'Offline'}
@@ -688,7 +690,7 @@ export function renderBroadcastStage(container, state, metadata, options, handle
                       </div>
                       <div style="font-weight:700; font-size:1.02rem;">
                         ${esc(row.playerName)}
-                        ${row.isBot ? '<span class="tag tag-blue">Bot</span>' : ''}
+                        ${row.isBot ? renderBotTagHtml(row) : ''}
                       </div>
                       <div style="display:flex; align-items:center; gap:6px; font-family:var(--font-mono); font-size:1.12rem; font-weight:700;">
                         <img src="${COIN_ICON_URL}" alt="" width="18" height="18" />
@@ -734,6 +736,7 @@ export function renderBroadcastStage(container, state, metadata, options, handle
                       <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                         <strong>${esc(row.playerName)}</strong>
                         ${meta ? `<span class="tag tag-podium-${row.rank}">${esc(meta.title)}</span>` : ''}
+                        ${row.isBot ? renderBotTagHtml(row) : ''}
                       </div>
                       <div style="font-size:0.75rem; color:var(--ink-muted); margin-top:2px;">
                         ${

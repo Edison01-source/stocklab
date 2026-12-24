@@ -1,4 +1,4 @@
-import { SECTOR_CONFIGS } from '../shared/constants.ts';
+import { BOT_DIFFICULTY_META, SECTOR_CONFIGS } from '../shared/constants.ts';
 import type {
   AssetId,
   CompletedMatchLogArchive,
@@ -69,7 +69,10 @@ export function formatMatchLogsTxt(archive: CompletedMatchLogArchive): string {
   if (archive.finalStandings.length > 0) {
     lines.push('--- KLASEMEN AKHIR ---');
     for (const row of archive.finalStandings) {
-      const tag = row.isBot ? ' [Bot]' : '';
+      const diffLabel = row.botDifficulty
+        ? BOT_DIFFICULTY_META[row.botDifficulty]?.shortLabel ?? row.botDifficulty
+        : 'Sedang';
+      const tag = row.isBot ? ` [Bot ${diffLabel}]` : '';
       const sharesText =
         row.sharesBreakdown.length > 0
           ? row.sharesBreakdown

@@ -1,6 +1,7 @@
 import type {
   ActionType,
   AssetId,
+  BotDifficulty,
   EconomyCard,
   EconomyCardType,
   EconomyColor,
@@ -447,3 +448,48 @@ const BASE_ECONOMY_DECK: readonly EconomyCard[] = (() => {
 export function createEconomyDeck(): EconomyCard[] {
   return BASE_ECONOMY_DECK.slice();
 }
+
+export const BOT_DIFFICULTIES: readonly BotDifficulty[] = [
+  'easy',
+  'medium',
+  'hard',
+];
+
+export const DEFAULT_BOT_DIFFICULTY: BotDifficulty = 'medium';
+
+export const BOT_DIFFICULTY_META: Record<
+  BotDifficulty,
+  {
+    id: BotDifficulty;
+    label: string;
+    shortLabel: string;
+    tagline: string;
+  }
+> = {
+  easy: {
+    id: 'easy',
+    label: 'Mudah (Santai)',
+    shortLabel: 'Mudah',
+    tagline: 'Ramah pemula · bid hemat, jarang sabotase & main santai',
+  },
+  medium: {
+    id: 'medium',
+    label: 'Sedang (Standar)',
+    shortLabel: 'Sedang',
+    tagline: 'Seimbang & kompetitif · baca peluang kartu bursa & intipan dasar',
+  },
+  hard: {
+    id: 'hard',
+    label: 'Sulit (Pro)',
+    shortLabel: 'Sulit',
+    tagline: 'Taktis & agresif · kombo Info Bursa + Rumor + Akuisisi + antisipasi kartu Ungu',
+  },
+};
+
+export function normalizeBotDifficulty(raw: unknown): BotDifficulty {
+  if (raw === 'easy' || raw === 'medium' || raw === 'hard') {
+    return raw;
+  }
+  return DEFAULT_BOT_DIFFICULTY;
+}
+

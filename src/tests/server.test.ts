@@ -1818,6 +1818,67 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
       await app.close();
     }
   });
+
+  it('supports adding bots with Easy/Medium/Hard difficulty and updating bot difficulty in Lobby via WebSocket', async () => {
+    const app = createStocklabServer(0, 'BOTKEY');
+    await Promise.all([
+      new Promise<void>((resolve) => app.publicServer.listen(0, '127.0.0.1', resolve)),
+      new Promise<void>((resolve) => app.adminServer.listen(0, '127.0.0.1', resolve)),
+    ]);
+    const publicPort = (app.publicServer.address() as AddressInfo).port;
+    const pubBase = `http://127.0.0.1:${publicPort}`;
+    const pubWsUrl = `ws://127.0.0.1:${publicPort}/ws`;
+    const host = new TestWsClient(pubWsUrl);
+
+    type LobbyState = {
+      players: Array<{ id: string; name: string; isBot: boolean; botDifficulty?: string }>;
+    };
+
+    try {
+      const metaRes = await fetch(`${pubBase}/api/metadata`);
+      assert.equal(metaRes.status, 200);
+      const meta = (await metaRes.json()) as {
+        botDifficulties?: Record<string, { id: string; label: string }>;
+      };
+      assert.ok(meta.botDifficulties?.easy && meta.botDifficulties?.medium && meta.botDifficulties?.hard);
+
+      await host.waitOpen();
+      host.send('create_room', { playerName: 'HostA' });
+      await host.nextMessage((m) => m.type === 'session_joined');
+
+      host.send('add_bot', { difficulty: 'easy' });
+      let st = (
+        await host.nextMessage(
+          (m) => m.type === 'state_update' && (m.state as LobbyState).players.length === 2
+        )
+      ).state as LobbyState;
+      const bot1 = st.players.find((p) => p.isBot)!;
+      assert.equal(bot1.botDifficulty, 'easy');
+
+      host.send('add_bot', { difficulty: 'hard' });
+      st = (
+        await host.nextMessage(
+          (m) => m.type === 'state_update' && (m.state as LobbyState).players.length === 3
+        )
+      ).state as LobbyState;
+      const bot2 = st.players.find((p) => p.isBot && p.id !== bot1.id)!;
+      assert.equal(bot2.botDifficulty, 'hard');
+
+      // Ubah level bot1 dari easy -> hard di Lobby
+      host.send('update_bot_difficulty', { targetPlayerId: bot1.id, difficulty: 'hard' });
+      st = (
+        await host.nextMessage(
+          (m) =>
+            m.type === 'state_update' &&
+            (m.state as LobbyState).players.find((p) => p.id === bot1.id)?.botDifficulty === 'hard'
+        )
+      ).state as LobbyState;
+      assert.equal(st.players.find((p) => p.id === bot1.id)?.botDifficulty, 'hard');
+    } finally {
+      host.close();
+      await app.close();
+    }
+  });
 });
 
 

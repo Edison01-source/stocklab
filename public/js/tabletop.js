@@ -6,7 +6,13 @@ import {
   renderCoinStackHtml,
 } from './tabletopFx.js';
 import { getLiveTimerValues } from './timerUi.js';
-import { ASSET_COLORS, ASSET_SHORT, esc, getAssetPrice } from './utils.js';
+import {
+  ASSET_COLORS,
+  ASSET_SHORT,
+  esc,
+  getAssetPrice,
+  getBotDifficultyLabel,
+} from './utils.js';
 
 const ASSET_KEYS = ['keuangan', 'konsumer', 'agrikultur', 'tambang', 'reksadana'];
 const SECTOR_IDS = ['keuangan', 'konsumer', 'agrikultur', 'tambang'];
@@ -465,7 +471,7 @@ function renderPlayerSeatHtml(player, seatNumber, state, options = {}) {
                 ${isMe ? '<span class="tt-you-tag">KAMU</span>' : ''}
               </div>
               <div class="tt-seat-sub">
-                ${player.isHost ? 'Host · ' : ''}${player.isBot ? 'Bot · ' : ''}${player.debts > 0 ? `<span class="tt-debt-warn">Utang ${player.debts}/5</span>` : 'Utang 0'}
+                ${player.isHost ? 'Host · ' : ''}${player.isBot ? `Bot (${esc(getBotDifficultyLabel(player.botDifficulty))}) · ` : ''}${player.debts > 0 ? `<span class="tt-debt-warn">Utang ${player.debts}/5</span>` : 'Utang 0'}
               </div>
             </div>
           </div>

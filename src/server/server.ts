@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ACTION_METADATA,
+  BOT_DIFFICULTY_META,
   ECONOMY_RECIPES,
   SECTOR_CONFIGS,
   TIMER_PRESET_META,
@@ -359,6 +360,7 @@ export function createStocklabServer(
         actions: ACTION_METADATA,
         economyRecipes: ECONOMY_RECIPES,
         timerPresets: TIMER_PRESET_META,
+        botDifficulties: BOT_DIFFICULTY_META,
       });
       return;
     }
@@ -462,6 +464,7 @@ export function createStocklabServer(
         actions: ACTION_METADATA,
         economyRecipes: ECONOMY_RECIPES,
         timerPresets: TIMER_PRESET_META,
+        botDifficulties: BOT_DIFFICULTY_META,
       });
       return;
     }

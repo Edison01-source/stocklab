@@ -1,8 +1,14 @@
 import crypto from 'node:crypto';
-import { ASSET_IDS, DEBT_REPAYMENT, SECTOR_CONFIGS } from '../shared/constants.ts';
+import {
+  ASSET_IDS,
+  DEBT_REPAYMENT,
+  SECTOR_CONFIGS,
+  normalizeBotDifficulty,
+} from '../shared/constants.ts';
 import type {
   ActionPlayPayload,
   AssetId,
+  BotDifficulty,
   CompletedMatchLogArchive,
   GamePhase,
   GameState,
@@ -39,6 +45,7 @@ import {
   submitBid,
   submitSellOrder,
   takeDebt,
+  updateBotDifficulty,
   updateTimerConfig,
 } from './engine.ts';
 import {
@@ -57,6 +64,7 @@ const PLAYER_ONLY_WS_TYPES = new Set<string>([
   'join_room',
   'reconnect',
   'add_bot',
+  'update_bot_difficulty',
   'remove_player',
   'update_timer_config',
   'start_game',
@@ -285,7 +293,8 @@ export class RoomManager {
 
   public fillRoomWithBots(
     rawRoomCode: string,
-    preferredNames: string[] = []
+    preferredNames: string[] = [],
+    difficulty?: BotDifficulty
   ): { added: number; playerCount: number } {
     const code = rawRoomCode.trim().toUpperCase();
     const room = this.rooms.get(code);
@@ -296,6 +305,7 @@ export class RoomManager {
       throw new Error('Hanya dapat menambah Bot saat room berada di Lobby.');
     }
 
+    const botDiff = normalizeBotDifficulty(difficulty);
     const existingLower = new Set(
       room.state.players.map((p) => p.name.trim().toLowerCase())
     );
@@ -309,7 +319,7 @@ export class RoomManager {
       if (room.state.players.length >= targetCount) break;
       const clean = rawName.trim().slice(0, 20);
       if (!clean || existingLower.has(clean.toLowerCase())) continue;
-      addPlayerToLobby(room.state, clean, true);
+      addPlayerToLobby(room.state, clean, true, botDiff);
       existingLower.add(clean.toLowerCase());
       added++;
     }
@@ -318,7 +328,7 @@ export class RoomManager {
       const fallback =
         BOT_NAMES.find((n) => !existingLower.has(n.toLowerCase())) ??
         `Bot ${room.state.players.length + 1}`;
-      addPlayerToLobby(room.state, fallback, true);
+      addPlayerToLobby(room.state, fallback, true, botDiff);
       existingLower.add(fallback.toLowerCase());
       added++;
     }
@@ -758,7 +768,16 @@ export class RoomManager {
             const botName =
               BOT_NAMES.find((n) => !used.has(n)) ??
               `Bot ${room.state.players.length + 1}`;
-            addPlayerToLobby(room.state, botName, true);
+            const difficulty = normalizeBotDifficulty(payload.difficulty);
+            addPlayerToLobby(room.state, botName, true, difficulty);
+            this.broadcastRoomState(room);
+          });
+          break;
+        case 'update_bot_difficulty':
+          this.withHostRoom(session, (room) => {
+            const targetId = String(payload.targetPlayerId ?? '');
+            const difficulty = normalizeBotDifficulty(payload.difficulty);
+            updateBotDifficulty(room.state, targetId, difficulty);
             this.broadcastRoomState(room);
           });
           break;
