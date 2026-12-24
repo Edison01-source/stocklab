@@ -278,6 +278,26 @@ describe('5 Kartu Aksi & Utang Rules', () => {
     state.marketCards[0] = { id: 'rm_1', sector: 'konsumer', action: 'rumor' };
     state.marketCards[1] = { id: 'rm_2', sector: 'keuangan', action: 'rumor' };
 
+    // +1 / -1 pada mode 1 sektor harus ditolak (hanya ±2)
+    assert.throws(
+      () =>
+        playActionTurn(state, a, {
+          cardId: 'rm_1',
+          mode: 'use_action',
+          rumorMoves: [{ sector: 'tambang', delta: 1 }],
+        }),
+      /\+2 atau -2/
+    );
+    assert.throws(
+      () =>
+        playActionTurn(state, a, {
+          cardId: 'rm_1',
+          mode: 'use_action',
+          rumorMoves: [{ sector: 'tambang', delta: -1 }],
+        }),
+      /\+2 atau -2/
+    );
+
     // -2 dari idx 1 -> -1 (Crash!) harus ditolak
     assert.throws(
       () =>

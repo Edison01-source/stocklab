@@ -5,6 +5,42 @@ import type net from 'node:net';
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const MAX_PAYLOAD_BYTES = 256 * 1024; // 256 KB cukup jauh untuk payload game
 
+export function encodeFrame(opcode: number, payload: Buffer): Buffer {
+  const len = payload.length;
+  const headerLen = len < 126 ? 2 : len < 65536 ? 4 : 10;
+  const frame = Buffer.allocUnsafe(headerLen + len);
+  frame[0] = 0x80 | opcode;
+  if (len < 126) {
+    frame[1] = len;
+  } else if (len < 65536) {
+    frame[1] = 126;
+    frame.writeUInt16BE(len, 2);
+  } else {
+    frame[1] = 127;
+    frame.writeBigUInt64BE(BigInt(len), 2);
+  }
+  payload.copy(frame, headerLen);
+  return frame;
+}
+
+export function encodeTextFrame(text: string): Buffer {
+  const len = Buffer.byteLength(text, 'utf8');
+  const headerLen = len < 126 ? 2 : len < 65536 ? 4 : 10;
+  const frame = Buffer.allocUnsafe(headerLen + len);
+  frame[0] = 0x81; // FIN + text opcode
+  if (len < 126) {
+    frame[1] = len;
+  } else if (len < 65536) {
+    frame[1] = 126;
+    frame.writeUInt16BE(len, 2);
+  } else {
+    frame[1] = 127;
+    frame.writeBigUInt64BE(BigInt(len), 2);
+  }
+  frame.write(text, headerLen, len, 'utf8');
+  return frame;
+}
+
 export class WsClient {
   public readonly id: string;
   private socket: net.Socket;
@@ -34,14 +70,23 @@ export class WsClient {
     this.closeHandlers.push(handler);
   }
 
+  public sendRawFrame(frame: Buffer): void {
+    if (this.closed || this.socket.destroyed) return;
+    try {
+      this.socket.write(frame);
+    } catch {
+      this.markClosed();
+    }
+  }
+
   public sendText(text: string): void {
     if (this.closed || this.socket.destroyed) return;
-    const payload = Buffer.from(text, 'utf8');
-    this.sendFrame(0x1, payload);
+    this.sendRawFrame(encodeTextFrame(text));
   }
 
   public sendJson(obj: unknown): void {
-    this.sendText(JSON.stringify(obj));
+    if (this.closed || this.socket.destroyed) return;
+    this.sendRawFrame(encodeTextFrame(JSON.stringify(obj)));
   }
 
   public ping(): void {
@@ -51,7 +96,7 @@ export class WsClient {
 
   public close(code = 1000): void {
     if (this.closed) return;
-    const payload = Buffer.alloc(2);
+    const payload = Buffer.allocUnsafe(2);
     payload.writeUInt16BE(code, 0);
     this.sendFrame(0x8, payload);
     this.socket.end();
@@ -60,34 +105,12 @@ export class WsClient {
 
   private sendFrame(opcode: number, payload: Buffer): void {
     if (this.closed || this.socket.destroyed) return;
-    const len = payload.length;
-    let header: Buffer;
-
-    if (len < 126) {
-      header = Buffer.alloc(2);
-      header[0] = 0x80 | opcode;
-      header[1] = len;
-    } else if (len < 65536) {
-      header = Buffer.alloc(4);
-      header[0] = 0x80 | opcode;
-      header[1] = 126;
-      header.writeUInt16BE(len, 2);
-    } else {
-      header = Buffer.alloc(10);
-      header[0] = 0x80 | opcode;
-      header[1] = 127;
-      header.writeBigUInt64BE(BigInt(len), 2);
-    }
-
-    try {
-      this.socket.write(Buffer.concat([header, payload]));
-    } catch {
-      this.markClosed();
-    }
+    this.sendRawFrame(encodeFrame(opcode, payload));
   }
 
   private handleData(chunk: Buffer): void {
-    this.buffer = Buffer.concat([this.buffer, chunk]);
+    this.buffer =
+      this.buffer.length === 0 ? chunk : Buffer.concat([this.buffer, chunk]);
     if (this.buffer.length > MAX_PAYLOAD_BYTES * 2) {
       this.close(1009);
       return;

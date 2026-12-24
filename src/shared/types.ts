@@ -357,7 +357,7 @@ export interface ActionPlayPayload {
   mode: 'keep' | 'use_action';
   // For Info Bursa (pilih 2 sektor untuk diintip kartu ekonominya)
   infoBursaSectors?: [SectorId, SectorId];
-  // For Rumor (1 sektor ±1/±2 poin atau 2 sektor berbeda ±1 poin)
+  // For Rumor (1 sektor ±2 poin atau 2 sektor berbeda ±1 poin)
   rumorMoves?: RumorMove[];
   targetSector?: SectorId;
   direction?: -2 | -1 | 1 | 2;

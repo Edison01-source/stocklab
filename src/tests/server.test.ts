@@ -1555,7 +1555,7 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
           actorClient.send('play_action', {
             cardId: rumorCard.id,
             mode: 'use_action',
-            rumorMoves: [{ sector: 'keuangan', delta: 1 }],
+            rumorMoves: [{ sector: 'keuangan', delta: 2 }],
           });
         } else {
           const safeCard =

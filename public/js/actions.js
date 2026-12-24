@@ -454,25 +454,25 @@ export function renderCardDecisionModal(container, state, metadata, card, modalS
       </div>
     `;
   } else if (card.action === 'rumor') {
-    const mode = modalState.rumorMode ?? 'single'; // 'single' (±2/±1 pada 1 sektor) | 'split' (±1 pada 2 sektor)
+    const mode = modalState.rumorMode ?? 'single'; // 'single' (±2 pada 1 sektor) | 'split' (±1 pada 2 sektor)
 
     if (mode === 'single') {
       const selSector = modalState.targetSector ?? state.sectorOrder[0];
       const secView = state.sectors[selSector];
       const idx = secView.trackIndex;
       const maxIdx = secView.track.length - 1;
-      const allowedDeltas = [2, 1, -1, -2].filter(
+      const allowedDeltas = [2, -2].filter(
         (d) => idx + d >= 0 && idx + d <= maxIdx
       );
       const chosenDelta = allowedDeltas.includes(modalState.singleDelta)
         ? modalState.singleDelta
-        : allowedDeltas[0] ?? 1;
+        : allowedDeltas[0] ?? 2;
       modalState.targetSector = selSector;
       modalState.singleDelta = chosenDelta;
 
       if (allowedDeltas.length === 0) {
         canExecuteAction = false;
-        actionDisabledReason = 'Tidak ada langkah valid untuk sektor ini tanpa memicu Crash/Split.';
+        actionDisabledReason = 'Tidak ada langkah ±2 valid untuk sektor ini tanpa memicu Crash/Split.';
       }
 
       const deltaBtn = (d, label, variant) => {
@@ -499,7 +499,7 @@ export function renderCardDecisionModal(container, state, metadata, card, modalS
       actionControlHtml = `
         <div style="display:flex; gap:6px; margin-bottom:12px;">
           <button type="button" class="btn btn-sm btn-primary btn-rumor-mode" data-mode="single" style="flex:1;">
-            1 Sektor (±2 / ±1 Poin)
+            1 Sektor (±2 Poin)
           </button>
           <button type="button" class="btn btn-sm btn-secondary btn-rumor-mode" data-mode="split" style="flex:1;">
             2 Sektor (±1 Poin)
@@ -523,8 +523,6 @@ export function renderCardDecisionModal(container, state, metadata, card, modalS
 
         <div class="option-grid" style="margin-top:6px;">
           ${deltaBtn(2, '▲ Naik +2', 'btn-primary')}
-          ${deltaBtn(1, '▲ Naik +1', 'btn-primary')}
-          ${deltaBtn(-1, '▼ Turun -1', 'btn-danger')}
           ${deltaBtn(-2, '▼ Turun -2', 'btn-danger')}
         </div>
       `;
@@ -566,7 +564,7 @@ export function renderCardDecisionModal(container, state, metadata, card, modalS
       actionControlHtml = `
         <div style="display:flex; gap:6px; margin-bottom:12px;">
           <button type="button" class="btn btn-sm btn-secondary btn-rumor-mode" data-mode="single" style="flex:1;">
-            1 Sektor (±2 / ±1 Poin)
+            1 Sektor (±2 Poin)
           </button>
           <button type="button" class="btn btn-sm btn-primary btn-rumor-mode" data-mode="split" style="flex:1;">
             2 Sektor (±1 Poin)
@@ -964,7 +962,7 @@ export function renderCardDecisionModal(container, state, metadata, card, modalS
       if (mode === 'single') {
         const sector = modalState.targetSector ?? state.sectorOrder[0];
         payload.rumorMoves = [
-          { sector, delta: modalState.singleDelta ?? 1 },
+          { sector, delta: modalState.singleDelta ?? 2 },
         ];
       } else {
         const secA = modalState.splitSectorA ?? state.sectorOrder[0];

@@ -121,16 +121,20 @@ export function getActivePlayerId(state: GameState): string | null {
   return state.turnOrder[state.activeTurnPointer] ?? null;
 }
 
+let globalLogSeq = 0;
+let globalBotSeq = 0;
+
 export function pushLog(
   state: GameState,
   text: string,
   tone: GameLogEntry['tone'] = 'neutral'
 ): void {
+  const now = Date.now();
   state.logs.unshift({
-    id: `log_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    id: `log_${++globalLogSeq}`,
     week: state.week,
     phase: state.phase,
-    timestamp: Date.now(),
+    timestamp: now,
     text,
     tone,
   });
@@ -144,10 +148,13 @@ export function createPlayer(
   index: number,
   isBot = false
 ): PlayerState {
+  const botId = isBot ? ++globalBotSeq : 0;
   return {
-    id: `p_${crypto.randomBytes(5).toString('hex')}`,
+    id: isBot ? `bot_${botId}` : `p_${crypto.randomBytes(5).toString('hex')}`,
     name: name.trim().slice(0, 20),
-    reconnectToken: crypto.randomBytes(12).toString('hex'),
+    reconnectToken: isBot
+      ? `bot_tok_${botId}`
+      : crypto.randomBytes(12).toString('hex'),
     avatarColor: PLAYER_AVATAR_COLORS[index % PLAYER_AVATAR_COLORS.length],
     isBot,
     connected: true,
@@ -953,7 +960,7 @@ function executeActionCard(
 
       if (!rawMoves || (rawMoves.length !== 1 && rawMoves.length !== 2)) {
         throw new Error(
-          'Rumor harus memilih 1 sektor (±1/±2 poin) atau 2 sektor berbeda (±1 poin masing-masing).'
+          'Rumor harus memilih 1 sektor (±2 poin) atau 2 sektor berbeda (±1 poin masing-masing).'
         );
       }
 
@@ -962,8 +969,8 @@ function executeActionCard(
         if (!SECTOR_IDS.includes(m.sector)) {
           throw new Error('Pilih sektor saham (bukan Reksadana) untuk kartu Rumor.');
         }
-        if (![-2, -1, 1, 2].includes(m.delta)) {
-          throw new Error('Perubahan Rumor untuk 1 sektor harus ±1 atau ±2 poin.');
+        if (m.delta !== -2 && m.delta !== 2) {
+          throw new Error('Perubahan Rumor untuk 1 sektor harus +2 atau -2 poin.');
         }
       } else {
         const [m1, m2] = rawMoves;
@@ -975,7 +982,7 @@ function executeActionCard(
             'Untuk mode 2 sektor, pilih 2 sektor berbeda (atau gunakan mode 1 sektor ±2 poin).'
           );
         }
-        if (![-1, 1].includes(m1.delta) || ![-1, 1].includes(m2.delta)) {
+        if ((m1.delta !== -1 && m1.delta !== 1) || (m2.delta !== -1 && m2.delta !== 1)) {
           throw new Error('Pada mode 2 sektor, masing-masing sektor hanya dapat berubah ±1 poin.');
         }
       }
@@ -1743,7 +1750,10 @@ function resolveEconomyPhase(state: GameState): void {
     }
 
     // LANGKAH 5: Hitung bonus Tax Amnesty untuk semua kartu Hijau minggu ini
-    const greenBonus = effectiveCards.filter((c) => c.type === 'tax_amnesty').length;
+    let greenBonus = 0;
+    for (let i = 0; i < effectiveCards.length; i++) {
+      if (effectiveCards[i].type === 'tax_amnesty') greenBonus++;
+    }
 
     // LANGKAH 6: Jalankan Kartu Ungu Prioritas lainnya (kiri ke kanan)
     for (let slot = 0; slot < 4; slot++) {
@@ -2427,15 +2437,24 @@ export function getPublicGameStateForPlayer(
     };
   }
 
-  const pickedSet = new Set(
-    state.orderDrawSlots
-      .map((s) => s.pickedByPlayerId)
-      .filter((id): id is string => id !== null)
-  );
+  const pickedSet = new Set<string>();
+  for (let i = 0; i < state.orderDrawSlots.length; i++) {
+    const pid = state.orderDrawSlots[i].pickedByPlayerId;
+    if (pid !== null) pickedSet.add(pid);
+  }
 
-  const players: PublicPlayerView[] = state.players.map((p) => {
+  const turnRankById = new Map<string, number>();
+  for (let i = 0; i < state.turnOrder.length; i++) {
+    turnRankById.set(state.turnOrder[i], i + 1);
+  }
+
+  const playerById = new Map<string, PlayerState>();
+  const players: PublicPlayerView[] = new Array(state.players.length);
+  for (let i = 0; i < state.players.length; i++) {
+    const p = state.players[i];
+    playerById.set(p.id, p);
     const revealCoins = p.id === viewerId || state.phase === 'game_over';
-    return {
+    players[i] = {
       id: p.id,
       name: p.name,
       avatarColor: p.avatarColor,
@@ -2449,13 +2468,13 @@ export function getPublicGameStateForPlayer(
       hasSubmittedBid: p.currentBid !== null,
       hasConfirmedSell: p.hasConfirmedSell,
       isSkippedThisActionPhase: p.isSkippedThisActionPhase,
-      turnRank: state.turnOrder.indexOf(p.id) + 1,
+      turnRank: turnRankById.get(p.id) ?? 0,
     };
-  });
+  }
 
   const orderDrawSlots: PublicOrderDrawSlot[] = state.orderDrawSlots.map((s) => {
     const picker = s.pickedByPlayerId
-      ? state.players.find((p) => p.id === s.pickedByPlayerId) ?? null
+      ? playerById.get(s.pickedByPlayerId) ?? null
       : null;
     return {
       slotIndex: s.slotIndex,
@@ -2467,9 +2486,7 @@ export function getPublicGameStateForPlayer(
     };
   });
 
-  const viewer = viewerId
-    ? state.players.find((p) => p.id === viewerId) ?? null
-    : null;
+  const viewer = viewerId ? playerById.get(viewerId) ?? null : null;
 
   return {
     roomCode: state.roomCode,

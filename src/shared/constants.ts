@@ -167,7 +167,7 @@ export const ACTION_METADATA: Record<
     title: 'Rumor',
     shortDesc: '±2 poin di 1 sektor atau ±1 poin di 2 sektor (tanpa Crash/Split)',
     fullDesc:
-      'Menggerakkan harga saham hingga 2 langkah pada 1 sektor (±2 atau ±1) ATAU masing-masing ±1 langkah pada 2 sektor berbeda (bukan Reksadana). Tidak dapat memicu Stock Crash atau Stock Split.',
+      'Menggerakkan harga saham ±2 langkah pada 1 sektor ATAU masing-masing ±1 langkah pada 2 sektor berbeda (bukan Reksadana). Tidak dapat memicu Stock Crash atau Stock Split.',
   },
   quickbuy: {
     title: 'Quickbuy',
@@ -213,7 +213,7 @@ const REKSADANA_ACTION_COUNTS: Record<ActionType, number> = {
   trading_fee: 4,
 };
 
-export function createMarketDeck(): MarketCard[] {
+const BASE_MARKET_DECK: readonly MarketCard[] = (() => {
   const deck: MarketCard[] = [];
   let seq = 1;
 
@@ -222,11 +222,13 @@ export function createMarketDeck(): MarketCard[] {
       [ActionType, number]
     >) {
       for (let i = 0; i < count; i++) {
-        deck.push({
-          id: `mkt_${seq++}_${sector}_${action}`,
-          sector,
-          action,
-        });
+        deck.push(
+          Object.freeze({
+            id: `mkt_${seq++}_${sector}_${action}`,
+            sector,
+            action,
+          })
+        );
       }
     }
   }
@@ -235,15 +237,21 @@ export function createMarketDeck(): MarketCard[] {
     [ActionType, number]
   >) {
     for (let i = 0; i < count; i++) {
-      deck.push({
-        id: `mkt_${seq++}_reksadana_${action}`,
-        sector: 'reksadana',
-        action,
-      });
+      deck.push(
+        Object.freeze({
+          id: `mkt_${seq++}_reksadana_${action}`,
+          sector: 'reksadana' as const,
+          action,
+        })
+      );
     }
   }
 
-  return deck; // 4*12 + 12 = 60 kartu
+  return Object.freeze(deck); // 4*12 + 12 = 60 kartu immutable
+})();
+
+export function createMarketDeck(): MarketCard[] {
+  return BASE_MARKET_DECK.slice();
 }
 
 interface EconomyRecipe {
@@ -416,20 +424,26 @@ export const ECONOMY_RECIPES: readonly EconomyRecipe[] = [
   },
 ];
 
-export function createEconomyDeck(): EconomyCard[] {
+const BASE_ECONOMY_DECK: readonly EconomyCard[] = (() => {
   const deck: EconomyCard[] = [];
   let seq = 1;
   for (const recipe of ECONOMY_RECIPES) {
     for (let i = 0; i < recipe.count; i++) {
-      deck.push({
-        id: `eco_${seq++}_${recipe.type}`,
-        color: recipe.color,
-        type: recipe.type,
-        title: recipe.title,
-        shortEffect: recipe.shortEffect,
-        description: recipe.description,
-      });
+      deck.push(
+        Object.freeze({
+          id: `eco_${seq++}_${recipe.type}`,
+          color: recipe.color,
+          type: recipe.type,
+          title: recipe.title,
+          shortEffect: recipe.shortEffect,
+          description: recipe.description,
+        })
+      );
     }
   }
-  return deck; // 9 + 9 + 8 + 10 = 36 kartu
+  return Object.freeze(deck); // 9 + 9 + 8 + 10 = 36 kartu immutable
+})();
+
+export function createEconomyDeck(): EconomyCard[] {
+  return BASE_ECONOMY_DECK.slice();
 }

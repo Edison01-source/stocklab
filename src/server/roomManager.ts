@@ -46,7 +46,7 @@ import {
   runBotSell,
 } from './bot.ts';
 import { SupervisorManager } from './supervisorManager.ts';
-import type { WsClient } from './ws.ts';
+import { encodeTextFrame, type WsClient } from './ws.ts';
 
 export type ClientChannel = 'public' | 'admin';
 
@@ -1566,26 +1566,35 @@ export class RoomManager {
       });
     }
 
-    // 3. Kirim state sesuai hak akses ke penonton publik vs juri lomba
+    // 3. Kirim state sesuai hak akses ke penonton publik vs pengawas (encode JSON + frame WS sekali saja!)
     if (room.spectators.size > 0) {
-      let cachedPublicState: ReturnType<typeof getPublicGameStateForPlayer> | null = null;
+      let cachedJudgeFrame: Buffer | null = null;
+      let cachedPublicFrame: Buffer | null = null;
 
       for (const spec of room.spectators.values()) {
         if (spec.mode === 'judge') {
-          spec.client.sendJson({
-            type: 'state_update',
-            state: ensureJudgeState(),
-          });
-        } else {
-          if (!cachedPublicState) {
-            cachedPublicState = getPublicGameStateForPlayer(room.state, null);
-            cachedPublicState.spectatorCount = spectatorCount;
-            cachedPublicState.timer = { ...timerSnapshot };
+          if (!cachedJudgeFrame) {
+            cachedJudgeFrame = encodeTextFrame(
+              JSON.stringify({
+                type: 'state_update',
+                state: ensureJudgeState(),
+              })
+            );
           }
-          spec.client.sendJson({
-            type: 'state_update',
-            state: cachedPublicState,
-          });
+          spec.client.sendRawFrame(cachedJudgeFrame);
+        } else {
+          if (!cachedPublicFrame) {
+            const publicState = getPublicGameStateForPlayer(room.state, null);
+            publicState.spectatorCount = spectatorCount;
+            publicState.timer = { ...timerSnapshot };
+            cachedPublicFrame = encodeTextFrame(
+              JSON.stringify({
+                type: 'state_update',
+                state: publicState,
+              })
+            );
+          }
+          spec.client.sendRawFrame(cachedPublicFrame);
         }
       }
     }
