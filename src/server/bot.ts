@@ -214,10 +214,10 @@ export function runBotActionTurn(state: GameState, bot: PlayerState): void {
   scored.sort((a, b) => b.score - a.score);
   const pick = scored[0];
 
-  // Jika pick adalah Trading Fee yang terlalu mahal tapi bot punya saham, pakai sebagai aksi jual
+  // Jika pick adalah Trading Fee yang terlalu mahal tapi bot punya saham sektor, pakai sebagai aksi jual
   if (pick.fee > bot.coins) {
     if (pick.card.action === 'trading_fee') {
-      const sellable = ASSET_IDS.filter((a) => bot.shares[a] > 0);
+      const sellable = SECTOR_IDS.filter((s) => bot.shares[s] > 0);
       if (sellable.length > 0) {
         const asset = pickRandom(sellable);
         const payload: ActionPlayPayload = {
@@ -230,7 +230,7 @@ export function runBotActionTurn(state: GameState, bot: PlayerState): void {
         return;
       }
     }
-    if (bot.debts < MAX_DEBTS_PER_PLAYER) {
+    while (pick.fee > bot.coins && bot.debts < MAX_DEBTS_PER_PLAYER) {
       takeDebt(state, bot.id);
     }
   }

@@ -967,8 +967,13 @@ function executeActionCard(
 
     case 'trading_fee': {
       const sellAsset = payload.sellAsset;
-      if (!sellAsset || !ASSET_IDS.includes(sellAsset)) {
-        throw new Error('Pilih 1 sektor saham untuk dijual dengan kartu Trading Fee.');
+      if (sellAsset === 'reksadana') {
+        throw new Error(
+          'Reksadana tidak dapat dijual menggunakan kartu Trading Fee — Reksadana terjual otomatis di akhir permainan.'
+        );
+      }
+      if (!sellAsset || !SECTOR_IDS.includes(sellAsset as SectorId)) {
+        throw new Error('Pilih 1 dari 4 sektor saham untuk dijual dengan kartu Trading Fee.');
       }
       const owned = player.shares[sellAsset];
       if (owned < 1) {
@@ -1380,6 +1385,7 @@ function resolveEconomyPhase(state: GameState): void {
   };
   const events: EconomyEventItem[] = [];
   const steps: EconomyExecutionStep[] = [];
+  let lastRecordedReksadana = reksadanaBefore;
 
   const markSlotExecuted = (slotIdx: number | null) => {
     if (slotIdx !== null && slotIdx >= 0 && slotIdx < 4 && slotExecutionOrder[slotIdx] === undefined) {
@@ -1400,8 +1406,12 @@ function resolveEconomyPhase(state: GameState): void {
     triggeredSplit?: boolean;
     affectedSectors?: EconomyStepSectorChange[];
     playerImpacts?: EconomyPlayerImpact[];
+    reksadanaBeforeOverride?: number;
   }) => {
     markSlotExecuted(spec.slotIndex);
+    const nextRks = getReksadanaPrice(state);
+    const prevRks = spec.reksadanaBeforeOverride ?? lastRecordedReksadana;
+    lastRecordedReksadana = nextRks;
     steps.push({
       stepNumber: steps.length + 1,
       slotIndex: spec.slotIndex,
@@ -1416,7 +1426,8 @@ function resolveEconomyPhase(state: GameState): void {
       triggeredSplit: Boolean(spec.triggeredSplit),
       sectorPricesAfter: snapshotPrices(),
       sectorTrackIndicesAfter: snapshotTrackIndices(),
-      reksadanaAfter: getReksadanaPrice(state),
+      reksadanaBefore: prevRks,
+      reksadanaAfter: nextRks,
       affectedSectors: spec.affectedSectors ?? [],
       playerImpacts: spec.playerImpacts ?? [],
     });
@@ -2014,6 +2025,7 @@ function resolveEconomyPhase(state: GameState): void {
       headline: `Reksadana Diperbarui: ${reksadanaBefore} → ${reksadanaAfter}`,
       detail: `Harga Reksadana dihitung ulang dari rata-rata ${SECTOR_CONFIGS[rksLeft].name} (${leftP}) & ${SECTOR_CONFIGS[rksRight].name} (${rightP}): ⌊(${leftP} + ${rightP}) / 2⌋ = ${reksadanaAfter}.`,
       category: 'price',
+      reksadanaBeforeOverride: reksadanaBefore,
     });
   }
 

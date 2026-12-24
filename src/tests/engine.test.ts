@@ -824,6 +824,46 @@ describe('Reksadana Fase Jual Restriction & Auto-Liquidation', () => {
     assert.equal(rekBreakdown.unitPrice, getReksadanaPrice(state));
     assert.equal(rekBreakdown.subtotal, 2 * getReksadanaPrice(state));
   });
+
+  it('blocks selling Reksadana via Trading Fee action card while still allowing sector early-sales', () => {
+    const { state } = makeStarted3PlayerGame(34);
+    for (const p of state.players) {
+      submitBid(state, p.id, 1);
+    }
+    const actor = state.players.find((p) => p.id === state.turnOrder[0])!;
+    actor.shares.reksadana = 2;
+    actor.shares.konsumer = 2;
+    state.marketCards = [
+      { id: 'tf_test_rks', sector: 'reksadana', action: 'trading_fee' },
+      { id: 'dummy_card', sector: 'keuangan', action: 'info_bursa' },
+    ];
+
+    // Kartu aksi Trading Fee tidak boleh melangkahi larangan jual Reksadana!
+    assert.throws(
+      () =>
+        playActionTurn(state, actor.id, {
+          cardId: 'tf_test_rks',
+          mode: 'use_action',
+          sellAsset: 'reksadana',
+          sellQuantity: 1,
+        }),
+      /Reksadana tidak dapat dijual menggunakan kartu Trading Fee/
+    );
+    assert.equal(actor.shares.reksadana, 2, 'Reksadana tidak boleh berkurang');
+
+    // Jual sektor biasa (Konsumer) dengan Trading Fee tetap bekerja normal
+    const coinsBefore = actor.coins;
+    const konPrice = getSectorPrice(state, 'konsumer');
+    playActionTurn(state, actor.id, {
+      cardId: 'tf_test_rks',
+      mode: 'use_action',
+      sellAsset: 'konsumer',
+      sellQuantity: 2,
+    });
+    assert.equal(actor.shares.konsumer, 0);
+    assert.equal(actor.shares.reksadana, 2);
+    assert.equal(actor.coins, coinsBefore + 2 * konPrice);
+  });
 });
 
 describe('Sequential Economy Step Trace & Personal Impact Indicators', () => {
@@ -856,6 +896,13 @@ describe('Sequential Economy Step Trace & Personal Impact Indicators', () => {
     assert.ok(summary.initialSectorPrices);
     assert.equal(summary.initialSectorPrices.keuangan, 5);
     assert.equal(summary.initialSectorPrices.tambang, 9);
+
+    // Setiap langkah wajib memiliki reksadanaBefore & reksadanaAfter numerik (anti-NaN di UI)
+    for (const step of summary.steps) {
+      assert.equal(typeof step.reksadanaBefore, 'number');
+      assert.equal(typeof step.reksadanaAfter, 'number');
+      assert.ok(Number.isFinite(step.reksadanaAfter - step.reksadanaBefore));
+    }
 
     // Urutan langkah wajib: Buyback (Ungu) -> Extra Fee (Ungu) -> Dividen (Biru) -> Naik/Split (Hijau)
     assert.equal(summary.steps[0].cardTitle, 'Buyback');

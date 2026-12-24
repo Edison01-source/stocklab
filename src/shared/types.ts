@@ -174,6 +174,7 @@ export interface EconomyExecutionStep {
   triggeredSplit: boolean;
   sectorPricesAfter: Record<SectorId, number>;
   sectorTrackIndicesAfter: Record<SectorId, number>;
+  reksadanaBefore: number;
   reksadanaAfter: number;
   affectedSectors: EconomyStepSectorChange[];
   playerImpacts: EconomyPlayerImpact[];

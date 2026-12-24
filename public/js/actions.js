@@ -712,11 +712,14 @@ export function renderCardDecisionModal(container, state, metadata, card, modalS
       </div>
     `;
   } else if (card.action === 'trading_fee') {
-    const ownedAssets = ASSET_IDS.filter((a) => (myPlayer.shares[a] ?? 0) > 0);
+    const ownedAssets = SECTOR_IDS.filter((s) => (myPlayer.shares[s] ?? 0) > 0);
     if (ownedAssets.length === 0) {
       canExecuteAction = false;
-      actionDisabledReason = 'Kamu belum memiliki saham apa pun untuk dijual.';
-      actionControlHtml = `<p class="muted-text">Kamu belum memiliki saham yang bisa dijual saat ini.</p>`;
+      actionDisabledReason =
+        (myPlayer.shares.reksadana ?? 0) > 0
+          ? 'Reksadana tidak dapat dijual sebelum akhir permainan. Kamu belum memiliki saham 4 sektor.'
+          : 'Kamu belum memiliki saham 4 sektor untuk dijual.';
+      actionControlHtml = `<p class="muted-text">${esc(actionDisabledReason)}</p>`;
     } else {
       const selAsset = ownedAssets.includes(modalState.sellAsset)
         ? modalState.sellAsset
@@ -727,7 +730,7 @@ export function renderCardDecisionModal(container, state, metadata, card, modalS
 
       actionControlHtml = `
         <div class="form-group" style="margin-bottom:10px;">
-          <label for="tf-asset-select">Pilih 1 Sektor untuk Dijual Sebelum Fase Jual</label>
+          <label for="tf-asset-select">Pilih 1 Sektor Saham untuk Dijual Sebelum Fase Jual (Kecuali Reksadana)</label>
           <select id="tf-asset-select">
             ${ownedAssets
               .map(
@@ -1288,15 +1291,28 @@ export function renderEconomySequentialBodyHtml(state, options = {}) {
         }
       }
 
-      if (activeStep.reksadanaAfter !== activeStep.reksadanaBefore) {
+      const prevRks =
+        typeof activeStep.reksadanaBefore === 'number'
+          ? activeStep.reksadanaBefore
+          : playback.stepIndex > 0
+          ? steps[playback.stepIndex - 1]?.reksadanaAfter
+          : summary.reksadanaBefore;
+
+      if (
+        typeof prevRks === 'number' &&
+        typeof activeStep.reksadanaAfter === 'number' &&
+        activeStep.reksadanaAfter !== prevRks
+      ) {
         const rksQty = getMySharesAtStepEnd('reksadana');
         if (rksQty > 0) {
-          const rksDelta = rksQty * (activeStep.reksadanaAfter - activeStep.reksadanaBefore);
-          allMyBadges.push(
-            `<span class="eco-impact-pill is-${rksDelta > 0 ? 'good' : 'bad'}">
-              Nilai ${rksQty} lbr Reksadana milikmu ${rksDelta > 0 ? 'naik' : 'turun'} (${rksDelta > 0 ? `+${rksDelta}` : rksDelta} · jadi ${rksQty * activeStep.reksadanaAfter} koin)
-            </span>`
-          );
+          const rksDelta = rksQty * (activeStep.reksadanaAfter - prevRks);
+          if (Number.isFinite(rksDelta) && rksDelta !== 0) {
+            allMyBadges.push(
+              `<span class="eco-impact-pill is-${rksDelta > 0 ? 'good' : 'bad'}">
+                Nilai ${rksQty} lbr Reksadana milikmu ${rksDelta > 0 ? 'naik' : 'turun'} (${rksDelta > 0 ? `+${rksDelta}` : rksDelta} · jadi ${rksQty * activeStep.reksadanaAfter} koin)
+              </span>`
+            );
+          }
         }
       }
 
