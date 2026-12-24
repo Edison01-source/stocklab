@@ -74,8 +74,9 @@ stocklab/
 │   │   └── icons/                # Ikon SVG 4 Sektor, Reksadana, Koin, Crash, Split, Piala, Suara
 │   └── js/
 │       ├── app.js                # Klien WebSocket, auto-reconnect, manajemen tampilan
-│       ├── board.js              # Papan 5 kolom harga + ikon sektor + Sidebar pemain & log
-│       ├── actions.js            # UI Bidding, Bursa bergambar, 3D flip Ekonomi, Jual, Klasemen
+│       ├── board.js              # Papan 5 kolom harga (mode penuh & 1 layar) + Sidebar pemain & log
+│       ├── actions.js            # UI Bidding 1 layar, Bursa bergambar, Ekonomi bertahap, Jual, Klasemen
+│       ├── economyPlayback.js    # Mesin pemutar Kartu Ekonomi 1-per-1, spotlight, & sinkronisasi papan
 │       ├── fx.js                 # Animasi 3D flip, floating coin delta, Crash/Split FX, konfeti
 │       ├── sfx.js                # Synthesizer efek suara Web Audio API + toggle Suara/Bisu
 │       ├── judgeView.js          # Konsol Host/Juri & Spectator broadcast bersama
@@ -95,7 +96,7 @@ stocklab/
 - **Modal awal**: 15 koin (rahasia).
 - **Pemain & Durasi**: 3–5 pemain per meja (atau 3–100 peserta di Mode Turnamen), 6 minggu.
 - **Batas Waktu (Timer) & Preset Lobi**: Host dapat memilih preset **Standar** *(default: 10s Urutan · 15s Bidding · 15s Aksi · 12s Jual · 20s Ekonomi)*, **Blitz / Cepat** *(10s · 5s · 7s · 5s · 20s)*, **Santai** *(15s · 25s · 25s · 20s · 25s)*, **Custom**, atau **Tanpa Timer**. Host/Juri juga dapat menjeda (**Jeda**) dan melanjutkan (**▶ Lanjut**) timer kapan saja saat game berjalan.
-  - **Auto-Timeout**: Urutan otomatis pilih kartu acak; Bidding otomatis bid minimal (1 koin / utang jika koin 0); Aksi otomatis ambil & simpan 1 kartu saham teraman di meja; Jual otomatis tahan seluruh saham; Ekonomi membuka 4 kartu sekaligus dengan **kunci baca 5 detik awal** sebelum tombol Lanjut aktif dan otomatis lanjut saat 20 detik habis.
+  - **Auto-Timeout**: Urutan otomatis pilih kartu acak; Bidding otomatis bid minimal (1 koin / utang jika koin 0); Aksi otomatis ambil & simpan 1 kartu saham teraman di meja; Jual otomatis tahan seluruh saham; Ekonomi menjalankan kartu **satu per satu sesuai prioritas** lengkap dengan spotlight dampak ke saham/koin masing-masing pemain, **kunci baca 5 detik awal** sebelum tombol Lanjut aktif, dan otomatis lanjut saat 20 detik habis.
 - **Urutan Fase**: Awal game **Pilih Kartu Urutan tertutup (1–N)** untuk tie-breaker Minggu 1 → tiap minggu: `Buka Kartu Bursa (2 × pemain)` → `Bidding` → `Bursa / Aksi` → `Fase Jual` → `Fase Ekonomi`.
 - **Bidding**: kelipatan 1, minimal 1 koin (tidak boleh 0 kecuali darurat koin 0 & utang sudah 5/5), semua bid masuk bank; tie-breaker urutan sebelumnya lebih kecil jalan duluan.
 - **Papan 4 Sektor + Reksadana**:

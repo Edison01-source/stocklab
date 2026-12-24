@@ -1,3 +1,4 @@
+import { getEconomyPlaybackSnapshot } from './economyPlayback.js';
 import {
   ACTION_CARD_ART_URLS,
   COIN_ICON_URL,
@@ -6,12 +7,12 @@ import {
   SPLIT_ICON_URL,
   TROPHY_ICON_URL,
   getSectorIconImg,
-  shouldAnimateEconomyFlip,
 } from './fx.js';
 import { getLiveTimerValues, renderModalTimerBadgeHtml } from './timerUi.js';
 import {
   ASSET_COLORS,
   ASSET_NAMES,
+  ASSET_SHORT,
   ECO_COLOR_LABELS,
   esc,
   getAssetPrice,
@@ -179,8 +180,14 @@ function bindOrderDrawEvents(container, handlers) {
   });
 }
 
+function getMarketGridCols(cardCount) {
+  if (cardCount >= 9) return 5;
+  if (cardCount >= 7) return 4;
+  return 3;
+}
+
 function renderMarketCardTile(state, card, actionsMeta, options = {}) {
-  const { interactive = false, footerText = 'Kartu Terbuka di Bursa' } = options;
+  const { interactive = false, footerText = 'Terbuka di Bursa' } = options;
   const actionInfo = actionsMeta[card.action] ?? {
     title: card.action,
     shortDesc: '',
@@ -191,16 +198,16 @@ function renderMarketCardTile(state, card, actionsMeta, options = {}) {
   return `
     <button
       type="button"
-      class="market-card ${interactive ? 'btn-pick-market-card' : ''}"
+      class="market-card is-tabletop ${interactive ? 'btn-pick-market-card' : ''}"
       data-card-id="${esc(card.id)}"
       ${interactive ? '' : 'disabled'}
     >
       <div class="market-card-band" style="background:${ASSET_COLORS[card.sector]}">
-        <span style="display:inline-flex; align-items:center; gap:5px;">
-          ${getSectorIconImg(card.sector, 18, 'sector-header-icon')}
-          <span>${esc(ASSET_NAMES[card.sector])}</span>
+        <span style="display:inline-flex; align-items:center; gap:4px; min-width:0;">
+          ${getSectorIconImg(card.sector, 15, 'sector-header-icon')}
+          <span class="market-card-sector-name">${esc(ASSET_NAMES[card.sector])}</span>
         </span>
-        <span style="font-family:var(--font-mono);">Rp ${price}</span>
+        <span class="market-card-price">Rp ${price}</span>
       </div>
       ${
         artUrl
@@ -230,26 +237,38 @@ function renderBiddingHtml(state, metadata, uiDraft) {
   const needsDebt = maxBid < 1 && !me.canBidZeroEmergency;
   const currentVal = Math.max(minBid, Math.min(maxBid, uiDraft.bidAmount));
   const actionsMeta = metadata?.actions ?? {};
+  const gridCols = getMarketGridCols(state.marketCards.length);
 
   const presets = [1, 2, 3, 4, 5].filter((v) => v >= minBid && v <= maxBid);
 
   return `
-    <div class="surface-card stage-card bid-panel">
-      <div class="stage-header">
-        <div>
-          <h2>Fase Bidding Rahasia · Minggu ${state.week}</h2>
-          <p class="muted-text">
-            Lihat kartu bursa yang sudah dibuka di bawah sebelum menentukan tawaran. Semua bid dibayarkan ke bank; jika seri, urutan sebelumnya lebih kecil jalan duluan.
-          </p>
+    <div class="surface-card stage-card tabletop-one-screen-card">
+      <div class="tabletop-top-row">
+        <div class="tabletop-title-group">
+          <h2>Fase 1 · Bidding &amp; Meja Bursa · M${state.week}</h2>
+          <span class="tag tag-gold">Min Bid ${minBid}</span>
+          <span class="tag tag-emerald">${state.marketCards.length} Kartu Terbuka</span>
+          <span class="muted-text tabletop-hint-inline">Intip kartu sebelum mengunci bid (masuk bank)</span>
         </div>
-        <span class="tag tag-gold">Minimal Bid: ${minBid} Koin</span>
+
+        <div class="bid-status-inline">
+          ${state.players
+            .map(
+              (p) => `
+              <span class="bid-status-pill ${p.hasSubmittedBid ? 'ready' : ''}">
+                ${esc(p.name)} ${p.hasSubmittedBid ? '✓' : '…'}
+              </span>
+            `
+            )
+            .join('')}
+        </div>
       </div>
 
       ${
         state.week === 1 && state.initialOrderResults && state.initialOrderResults.length > 0
           ? `
-          <div class="bid-results-strip" style="background: var(--gold-soft); border-color: #e0c482;">
-            <strong>Kartu Urutan Awal (Tie-breaker Minggu 1):</strong>
+          <div class="bid-results-strip is-compact-strip" style="background: var(--gold-soft); border-color: #e0c482;">
+            <strong>Urutan Awal (Tie-breaker M1):</strong>
             ${state.initialOrderResults
               .map((r) => `<span class="tag tag-gold">#${r.rank} ${esc(r.playerName)}</span>`)
               .join('')}
@@ -261,28 +280,25 @@ function renderBiddingHtml(state, metadata, uiDraft) {
       ${
         me.hasSubmittedBid
           ? `
-          <div class="turn-banner is-my-turn">
-            <div>
-              <strong>Tawaran rahasiamu (${me.myBid} koin) sudah terkunci!</strong>
-              <div style="font-size:0.84rem; opacity:0.9;">Menunggu pemain lain mengunci tawaran...</div>
-            </div>
+          <div class="turn-banner is-my-turn is-compact-banner">
+            <strong>Tawaran rahasiamu (${me.myBid} koin) sudah terkunci!</strong>
+            <span style="font-size:0.8rem; opacity:0.9;">Menunggu pemain lain mengunci tawaran...</span>
           </div>
         `
           : needsDebt
           ? `
-          <div class="modal-section" style="background: var(--red-soft); border-color: #e4b4ae;">
-            <strong style="color: var(--red);">Koin kamu 0! Minimal bidding adalah 1 koin.</strong>
-            <p class="muted-text" style="margin: 6px 0 12px;">
-              Ambil 1 kartu Utang (+10 koin sekarang, tagihan akhir 13 koin) untuk melanjutkan bidding.
-            </p>
-            <button id="btn-bid-take-debt" class="btn btn-gold" type="button">
-              Ambil Utang (+10 Koin)
+          <div class="bid-compact-bar is-debt-warn">
+            <span style="color:var(--red); font-weight:700; font-size:0.84rem;">
+              Koinmu 0! Ambil 1 Utang (+10 koin, tagihan akhir 13) untuk bidding.
+            </span>
+            <button id="btn-bid-take-debt" class="btn btn-gold btn-sm" type="button">
+              + Ambil Utang (+10 Koin)
             </button>
           </div>
         `
           : `
-          <div class="bid-controls">
-            <div class="stepper">
+          <div class="bid-compact-bar">
+            <div class="stepper is-compact-stepper">
               <button id="btn-bid-minus" type="button" ${currentVal <= minBid ? 'disabled' : ''}>−</button>
               <input id="input-bid-amount" type="number" min="${minBid}" max="${maxBid}" step="1" value="${currentVal}" />
               <button id="btn-bid-plus" type="button" ${currentVal >= maxBid ? 'disabled' : ''}>+</button>
@@ -297,57 +313,30 @@ function renderBiddingHtml(state, metadata, uiDraft) {
                     class="btn btn-sm ${currentVal === v ? 'btn-primary' : 'btn-secondary'} btn-bid-preset"
                     data-val="${v}"
                   >
-                    ${v} Koin
+                    ${v}
                   </button>
                 `
                 )
                 .join('')}
             </div>
 
-            <button id="btn-submit-bid" class="btn btn-primary" type="button">
+            <button id="btn-submit-bid" class="btn btn-primary btn-sm" type="button">
               Kunci Tawaran (${currentVal} Koin)
             </button>
+
+            <span class="muted-text" style="font-size:0.76rem; margin-left:auto;">
+              Saldo: <strong>${me.coins}</strong> → <strong>${me.coins - currentVal}</strong>
+            </span>
           </div>
-          <p class="muted-text" style="font-size:0.82rem;">
-            Saldo koinmu saat ini: <strong>${me.coins} koin</strong> (sisa setelah bid: <strong>${me.coins - currentVal} koin</strong>).
-          </p>
         `
       }
 
-      <div>
-        <div style="font-weight:600; font-size:0.85rem; margin-bottom:8px;">Status Pemain:</div>
-        <div class="bid-status-grid">
-          ${state.players
-            .map(
-              (p) => `
-              <div class="bid-status-tile ${p.hasSubmittedBid ? 'ready' : ''}">
-                <span>${esc(p.name)}</span>
-                <strong>${p.hasSubmittedBid ? 'Siap ✓' : 'Menunggu'}</strong>
-              </div>
-            `
-            )
-            .join('')}
-        </div>
-      </div>
-    </div>
-
-    <div class="surface-card stage-card">
-      <div class="stage-header" style="margin-bottom: 12px;">
-        <div>
-          <h3 style="font-size:1.08rem;">Kartu Bursa Terbuka · Minggu ${state.week}</h3>
-          <p class="muted-text" style="font-size:0.84rem;">
-            ${state.marketCards.length} kartu ini akan diperebutkan segera setelah semua pemain selesai Bidding.
-          </p>
-        </div>
-        <span class="tag tag-emerald">${state.marketCards.length} Kartu Terbuka</span>
-      </div>
-
-      <div class="market-cards-grid">
+      <div class="market-cards-grid cols-${gridCols}" data-cols="${gridCols}">
         ${state.marketCards
           .map((card) =>
             renderMarketCardTile(state, card, actionsMeta, {
               interactive: false,
-              footerText: 'Terbuka · Dipilih setelah Bidding',
+              footerText: 'Dipilih setelah Bidding',
             })
           )
           .join('')}
@@ -391,60 +380,58 @@ function renderActionStageHtml(state, metadata) {
   const isMyTurn = state.activePlayerId === me.id;
   const activePlayer = state.players.find((p) => p.id === state.activePlayerId);
   const actionsMeta = metadata?.actions ?? {};
+  const gridCols = getMarketGridCols(state.marketCards.length);
 
   return `
-    <div class="surface-card stage-card">
-      <div class="stage-header">
-        <div>
-          <h2>Meja Bursa · Minggu ${state.week}</h2>
-          <p class="muted-text">
-            Pilih 1 kartu terbuka untuk <strong>Disimpan sebagai Saham</strong> atau <strong>Dipakai Kartu Aksinya</strong> (gratis, sudah dibayar saat bidding).
-          </p>
-        </div>
-        <span class="tag tag-emerald">Tersisa ${state.marketCards.length} Kartu</span>
-      </div>
-
-      ${
-        state.lastBiddingResults.length > 0
-          ? `
-          <div class="bid-results-strip" style="margin-bottom: 12px;">
-            <strong>Hasil Bidding:</strong>
-            ${state.lastBiddingResults
-              .map(
-                (r) =>
-                  `<span class="tag">#${r.newRank} ${esc(r.playerName)} (${r.bid} koin)</span>`
-              )
-              .join('')}
+    <div class="surface-card stage-card tabletop-one-screen-card">
+      <div class="tabletop-top-row">
+        <div style="min-width:0;">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <h2 style="font-size:1.12rem;">Meja Bursa · Minggu ${state.week}</h2>
+            <span class="tag tag-emerald">Tersisa ${state.marketCards.length} Kartu</span>
+            <span class="tag ${isMyTurn ? 'tag-gold' : ''}">
+              ${
+                isMyTurn
+                  ? '★ Giliran Kamu!'
+                  : me.isSkippedThisActionPhase
+                  ? `Skip (Quickbuy) · Giliran ${esc(activePlayer?.name ?? '-')}`
+                  : `Giliran: ${esc(activePlayer?.name ?? '-')}`
+              }
+            </span>
           </div>
-        `
-          : ''
-      }
-
-      <div class="turn-banner ${isMyTurn ? 'is-my-turn' : ''}">
-        <div>
-          <strong>
+          <p class="muted-text" style="font-size:0.78rem; margin-top:2px;">
             ${
               isMyTurn
-                ? 'Giliran Kamu! Klik salah satu kartu di bursa.'
-                : me.isSkippedThisActionPhase
-                ? `Kamu di-skip (Quickbuy). Giliran: ${esc(activePlayer?.name ?? '-')}`
-                : `Menunggu giliran ${esc(activePlayer?.name ?? '-')}...`
+                ? 'Klik 1 kartu di meja untuk <strong>Disimpan sebagai Saham</strong> atau <strong>Dipakai Kartu Aksinya</strong> (gratis, sudah dibayar saat bidding).'
+                : `Menunggu ${esc(activePlayer?.name ?? '-')} memilih kartu dari meja bursa...`
             }
-          </strong>
+          </p>
         </div>
-        <span class="tag ${isMyTurn ? 'tag-gold' : ''}">
-          ${isMyTurn ? 'Aksi Aktif' : 'Menunggu'}
-        </span>
+
+        ${
+          state.lastBiddingResults.length > 0
+            ? `
+            <div class="bid-status-inline">
+              ${state.lastBiddingResults
+                .map(
+                  (r) =>
+                    `<span class="bid-status-pill ${r.playerId === state.activePlayerId ? 'is-turn' : ''}">#${r.newRank} ${esc(r.playerName)} (${r.bid})</span>`
+                )
+                .join('')}
+            </div>
+          `
+            : ''
+        }
       </div>
 
-      <div class="market-cards-grid">
+      <div class="market-cards-grid cols-${gridCols}" data-cols="${gridCols}">
         ${state.marketCards
           .map((card) =>
             renderMarketCardTile(state, card, actionsMeta, {
               interactive: isMyTurn,
               footerText: isMyTurn
-                ? 'Pilih: Simpan Saham / Pakai Aksi →'
-                : 'Kartu Terbuka di Bursa',
+                ? 'Pilih: Simpan / Aksi →'
+                : 'Terbuka di Bursa',
             })
           )
           .join('')}
@@ -1217,7 +1204,552 @@ function bindSellStageEvents(container, state, uiDraft, handlers) {
   });
 }
 
-/* ==================== FASE 4: EKONOMI ==================== */
+/* ==================== FASE 4: EKONOMI (BERURUTAN SATU PER SATU) ==================== */
+export function renderEconomySequentialBodyHtml(state, options = {}) {
+  const { viewerPlayerId = null } = options;
+  const summary = state.lastEconomySummary;
+  if (!summary) return '';
+
+  const playback = getEconomyPlaybackSnapshot(state);
+  const steps = summary.steps ?? [];
+  const activeStep = playback.currentStep;
+  const activeSlotIdx = activeStep?.slotIndex ?? null;
+
+  // Bangun banner Spotlight langkah aktif
+  let spotlightHtml = '';
+  if (activeStep) {
+    const myStepImpacts = viewerPlayerId
+      ? (activeStep.playerImpacts ?? []).filter((imp) => imp.playerId === viewerPlayerId)
+      : [];
+    const allStepImpacts = activeStep.playerImpacts ?? [];
+
+    let impactCalloutHtml = '';
+    if (viewerPlayerId) {
+      const myPlayer = state.players.find((p) => p.id === viewerPlayerId);
+      const getMySharesAtStepEnd = (asset) => {
+        let count = myPlayer?.shares?.[asset] ?? 0;
+        for (let i = playback.stepIndex + 1; i < steps.length; i++) {
+          for (const imp of steps[i].playerImpacts ?? []) {
+            if (imp.playerId === viewerPlayerId && imp.asset === asset) {
+              count -= imp.shareDelta || 0;
+            }
+          }
+        }
+        return Math.max(0, count);
+      };
+
+      const allMyBadges = [];
+      const directlyImpactedAssets = new Set();
+
+      for (const imp of myStepImpacts) {
+        if (imp.asset) directlyImpactedAssets.add(imp.asset);
+        const badges = [];
+        if (imp.coinDelta !== 0) {
+          badges.push(
+            `<span class="eco-impact-pill is-${imp.coinDelta > 0 ? 'good' : 'bad'}">
+              <img src="${COIN_ICON_URL}" alt="" width="14" height="14" />
+              Koin ${imp.coinDelta > 0 ? `+${imp.coinDelta}` : imp.coinDelta}
+            </span>`
+          );
+        }
+        if (imp.shareDelta !== 0 && imp.asset) {
+          badges.push(
+            `<span class="eco-impact-pill is-${imp.shareDelta > 0 ? 'good' : 'bad'}">
+              Saham ${esc(ASSET_NAMES[imp.asset])}: ${imp.sharesBefore ?? ''} → ${imp.sharesAfter ?? ''} lbr (${imp.shareDelta > 0 ? `+${imp.shareDelta}` : imp.shareDelta})
+            </span>`
+          );
+        }
+        if (imp.debtDelta > 0) {
+          badges.push(
+            `<span class="eco-impact-pill is-warn">+${imp.debtDelta} Utang Otomatis</span>`
+          );
+        }
+        if (badges.length > 0) {
+          allMyBadges.push(...badges);
+        } else {
+          allMyBadges.push(
+            `<span class="eco-impact-pill is-${esc(imp.tone)}">${esc(imp.summaryText)}</span>`
+          );
+        }
+      }
+
+      // Indikasi nilai saham milik pemain saat harga sektor/reksadana bergerak
+      for (const a of activeStep.affectedSectors ?? []) {
+        if (a.triggeredCrash || a.triggeredSplit || directlyImpactedAssets.has(a.sector)) continue;
+        if (a.priceAfter === a.priceBefore) continue;
+        const qty = getMySharesAtStepEnd(a.sector);
+        if (qty > 0) {
+          const valDelta = qty * (a.priceAfter - a.priceBefore);
+          allMyBadges.push(
+            `<span class="eco-impact-pill is-${valDelta > 0 ? 'good' : 'bad'}">
+              Nilai ${qty} lbr ${esc(ASSET_NAMES[a.sector])} milikmu ${valDelta > 0 ? 'naik' : 'turun'} (${valDelta > 0 ? `+${valDelta}` : valDelta} · jadi ${qty * a.priceAfter} koin)
+            </span>`
+          );
+        }
+      }
+
+      if (activeStep.reksadanaAfter !== activeStep.reksadanaBefore) {
+        const rksQty = getMySharesAtStepEnd('reksadana');
+        if (rksQty > 0) {
+          const rksDelta = rksQty * (activeStep.reksadanaAfter - activeStep.reksadanaBefore);
+          allMyBadges.push(
+            `<span class="eco-impact-pill is-${rksDelta > 0 ? 'good' : 'bad'}">
+              Nilai ${rksQty} lbr Reksadana milikmu ${rksDelta > 0 ? 'naik' : 'turun'} (${rksDelta > 0 ? `+${rksDelta}` : rksDelta} · jadi ${rksQty * activeStep.reksadanaAfter} koin)
+            </span>`
+          );
+        }
+      }
+
+      if (allMyBadges.length > 0) {
+        impactCalloutHtml = `
+          <div class="eco-step-impact-strip">
+            <span class="eco-step-impact-label">Dampak ke kamu:</span>
+            ${allMyBadges.join('')}
+          </div>
+        `;
+      } else {
+        impactCalloutHtml = `
+          <div class="eco-step-impact-strip is-neutral">
+            <span class="eco-step-impact-label">Dampak ke kamu:</span>
+            <span class="eco-impact-pill is-info">Saham &amp; koinmu tidak terdampak pada langkah ini</span>
+          </div>
+        `;
+      }
+    } else if (allStepImpacts.length > 0) {
+      // Mode Penonton / Juri: tampilkan ringkasan dampak ke pemain terdampak
+      impactCalloutHtml = `
+        <div class="eco-step-impact-strip">
+          <span class="eco-step-impact-label">Terdampak:</span>
+          ${allStepImpacts
+            .map(
+              (imp) => `
+              <span class="eco-impact-pill is-${esc(imp.tone)}">
+                <strong>${esc(imp.playerName)}:</strong> ${esc(imp.summaryText)}
+              </span>
+            `
+            )
+            .join('')}
+        </div>
+      `;
+    }
+
+    const sectorBadgesHtml = (activeStep.affectedSectors ?? [])
+      .map((a) => {
+        const up = a.priceAfter > a.priceBefore;
+        const down = a.priceAfter < a.priceBefore;
+        const cls = a.triggeredCrash
+          ? 'is-bad'
+          : a.triggeredSplit
+          ? 'is-good'
+          : up
+          ? 'is-good'
+          : down
+          ? 'is-bad'
+          : 'is-info';
+        const suffix = a.triggeredCrash
+          ? ' · CRASH!'
+          : a.triggeredSplit
+          ? ' · SPLIT ×2!'
+          : '';
+        return `
+          <span class="eco-impact-pill ${cls}">
+            ${getSectorIconImg(a.sector, 14)}
+            <span>${esc(ASSET_SHORT[a.sector])} ${a.priceBefore} → ${a.priceAfter}${suffix}</span>
+          </span>
+        `;
+      })
+      .join('');
+
+    const stepToneCls = activeStep.triggeredCrash
+      ? 'is-crash'
+      : activeStep.triggeredSplit
+      ? 'is-split'
+      : `is-color-${activeStep.cardColor}`;
+
+    spotlightHtml = `
+      <div class="eco-spotlight-banner ${stepToneCls}" data-active-step="${activeStep.stepNumber}">
+        <div class="eco-spotlight-top">
+          <div class="eco-spotlight-meta">
+            <span class="eco-step-counter">Langkah ${activeStep.stepNumber}/${playback.totalSteps}</span>
+            <span class="tag ${activeStep.cardColor === 'ungu' ? 'tag-purple' : activeStep.cardColor === 'merah' ? 'tag-red' : activeStep.cardColor === 'hijau' ? 'tag-emerald' : 'tag-blue'}">
+              ${esc(activeStep.phaseTag)}
+            </span>
+            <div class="eco-step-dots" role="tablist" aria-label="Langkah kartu ekonomi">
+              ${steps
+                .map(
+                  (s, idx) => `
+                  <button
+                    type="button"
+                    class="eco-step-dot ${idx === playback.stepIndex ? 'is-current' : idx < playback.stepIndex ? 'is-done' : ''}"
+                    data-jump-step="${idx}"
+                    title="Langkah ${s.stepNumber}: ${esc(s.cardTitle)}"
+                  ></button>
+                `
+                )
+                .join('')}
+            </div>
+          </div>
+
+          <div class="eco-playback-controls">
+            <button type="button" id="btn-eco-prev" class="btn btn-ghost btn-sm eco-ctrl-btn" ${playback.stepIndex <= 0 ? 'disabled' : ''} title="Langkah sebelumnya">⏮</button>
+            <button type="button" id="btn-eco-toggle-play" class="btn btn-ghost btn-sm eco-ctrl-btn" title="${playback.isPlaying ? 'Jeda urutan otomatis' : 'Lanjutkan urutan otomatis'}">
+              ${playback.isPlaying ? '⏸ Jeda' : playback.isComplete ? '↻ Ulangi' : '▶ Lanjut'}
+            </button>
+            <button type="button" id="btn-eco-next" class="btn btn-ghost btn-sm eco-ctrl-btn" ${playback.stepIndex >= playback.totalSteps - 1 ? 'disabled' : ''} title="Langkah berikutnya">⏭</button>
+            ${
+              !playback.isComplete
+                ? `<button type="button" id="btn-eco-skip" class="btn btn-secondary btn-sm eco-ctrl-btn">Lihat Semua ⏩</button>`
+                : ''
+            }
+          </div>
+        </div>
+
+        <div class="eco-spotlight-main">
+          <div class="eco-spotlight-headline">${esc(activeStep.headline)}</div>
+          <div class="eco-spotlight-detail">${esc(activeStep.detail)}</div>
+          ${sectorBadgesHtml ? `<div class="eco-spotlight-sectors">${sectorBadgesHtml}</div>` : ''}
+        </div>
+
+        ${impactCalloutHtml}
+      </div>
+    `;
+  }
+
+  // 4 Kartu Ekonomi yang terbuka satu per satu sesuai giliran eksekusi
+  const cardsGridHtml = `
+    <div class="economy-cards-grid">
+      ${summary.slots
+        .map((slot) => {
+          const card = slot.finalCard;
+          const artUrl = ECONOMY_CARD_ART_URLS[card.color];
+          const isRevealed = playback.revealedSlots.has(slot.slotIndex);
+          const isActiveCard = activeSlotIdx === slot.slotIndex && !playback.isComplete;
+          const isSelectedCard = activeSlotIdx === slot.slotIndex;
+          const isExecuted = playback.executedSlots.has(slot.slotIndex);
+          const slotFirstStepIdx = steps.findIndex((s) => s.slotIndex === slot.slotIndex);
+          const showCrash = isExecuted && slot.triggeredCrash;
+          const showSplit = isExecuted && slot.triggeredSplit;
+
+          const eventCardCls = showCrash
+            ? 'fx-crash-card'
+            : showSplit
+            ? 'fx-split-card'
+            : '';
+          const isJustFlipped = isRevealed && playback.newlyFlippedSlot === slot.slotIndex;
+          const stateCardCls = [
+            isSelectedCard ? 'is-spotlight-card' : '',
+            isActiveCard ? 'is-running-now' : '',
+            isJustFlipped ? 'is-just-flipped' : '',
+            !isRevealed ? 'is-waiting-reveal' : '',
+            isRevealed && !isSelectedCard && !playback.isComplete ? 'is-dimmed-card' : '',
+          ]
+            .filter(Boolean)
+            .join(' ');
+
+          const orderPill = isActiveCard
+            ? `<span class="eco-order-badge is-live">▶ #${slot.executionOrder ?? activeStep?.stepNumber ?? ''}</span>`
+            : slot.executionOrder
+            ? `<span class="eco-order-badge">#${slot.executionOrder}</span>`
+            : '';
+
+          return `
+            <div
+              class="eco-flip-card ${isRevealed ? 'is-flipped' : 'is-unflipped'} ${stateCardCls}"
+              data-slot-index="${slot.slotIndex}"
+              ${slotFirstStepIdx >= 0 ? `data-jump-step="${slotFirstStepIdx}"` : ''}
+              title="${isRevealed ? 'Klik untuk melihat efek kartu ini di papan harga' : 'Menunggu giliran dibuka...'}"
+            >
+              <div class="eco-flip-inner">
+                <div class="eco-flip-back">
+                  <div class="eco-flip-back-stack">
+                    <span class="eco-flip-back-label">${esc(ASSET_NAMES[slot.sector])}</span>
+                    <span class="eco-flip-back-sub">Menunggu giliran...</span>
+                  </div>
+                </div>
+                <div class="eco-flip-front eco-card eco-${esc(card.color)} ${eventCardCls}">
+                  <div class="eco-card-head">
+                    <span style="display:inline-flex; align-items:center; gap:4px; min-width:0;">
+                      ${getSectorIconImg(slot.sector, 14, 'sector-header-icon')}
+                      <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(ASSET_NAMES[slot.sector])}</span>
+                    </span>
+                    <span style="display:inline-flex; align-items:center; gap:3px; flex-shrink:0;">
+                      ${orderPill}
+                      <span>${esc(ECO_COLOR_LABELS[card.color])}</span>
+                    </span>
+                  </div>
+                  ${
+                    artUrl
+                      ? `
+                      <div class="eco-card-art">
+                        <img src="${artUrl}" alt="${esc(card.title)}" loading="eager" />
+                      </div>
+                    `
+                      : ''
+                  }
+                  <div class="eco-card-body">
+                    <div class="eco-card-title">${esc(card.title)}</div>
+                    <div class="eco-card-effect">${esc(card.shortEffect)}</div>
+                    ${
+                      slot.swappedFromSector
+                        ? `<span class="tag tag-purple">Tukar dari ${esc(ASSET_NAMES[slot.swappedFromSector])}</span>`
+                        : ''
+                    }
+                    ${
+                      slot.copiedFromSector
+                        ? `<span class="tag tag-purple">Salin ${esc(ASSET_NAMES[slot.copiedFromSector])}</span>`
+                        : ''
+                    }
+                    <div class="eco-card-desc">${esc(card.description)}</div>
+                    <div class="eco-price-delta">
+                      Harga: ${slot.priceBefore} → ${slot.priceAfter}
+                      ${
+                        showCrash
+                          ? `<span class="tag tag-red" style="gap:4px;"><img src="${CRASH_ICON_URL}" alt="" width="13" height="13" /> CRASH!</span>`
+                          : ''
+                      }
+                      ${
+                        showSplit
+                          ? `<span class="tag tag-emerald" style="gap:4px;"><img src="${SPLIT_ICON_URL}" alt="" width="13" height="13" /> SPLIT ×2!</span>`
+                          : ''
+                      }
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          `;
+        })
+        .join('')}
+    </div>
+  `;
+
+  // Panel Ringkasan Dampak Personal ("Dampak ke Saham & Koinmu") khusus pemain (terakumulasi sesuai langkah berjalan agar bebas spoiler)
+  let personalSummaryHtml = '';
+  const myPersonal = viewerPlayerId ? summary.personalImpacts?.[viewerPlayerId] : null;
+  if (myPersonal) {
+    let coinDiff = myPersonal.totalCoinDelta ?? 0;
+    let debtDiff = myPersonal.totalDebtDelta ?? 0;
+    let coinItems = (myPersonal.items ?? []).filter((i) => i.coinDelta !== 0 || i.debtDelta !== 0);
+    let shareChanges = myPersonal.shareChanges ?? [];
+
+    if (!playback.isComplete && steps.length > 0) {
+      const stepsSoFar = steps.slice(0, playback.stepIndex + 1);
+      coinDiff = 0;
+      debtDiff = 0;
+      coinItems = [];
+      const shareMap = new Map();
+      for (const s of stepsSoFar) {
+        for (const imp of s.playerImpacts ?? []) {
+          if (imp.playerId !== viewerPlayerId) continue;
+          coinDiff += imp.coinDelta || 0;
+          debtDiff += imp.debtDelta || 0;
+          if ((imp.coinDelta || 0) !== 0 || (imp.debtDelta || 0) !== 0) {
+            coinItems.push({
+              tone: imp.tone,
+              summaryText: imp.summaryText,
+            });
+          }
+          if (imp.asset && (imp.shareDelta || 0) !== 0) {
+            const existing = shareMap.get(imp.asset);
+            if (!existing) {
+              shareMap.set(imp.asset, {
+                asset: imp.asset,
+                before: imp.sharesBefore ?? 0,
+                after: imp.sharesAfter ?? 0,
+                delta: imp.shareDelta,
+                reasons: [s.cardTitle],
+              });
+            } else {
+              existing.after = imp.sharesAfter ?? existing.after + imp.shareDelta;
+              existing.delta = existing.after - existing.before;
+              if (!existing.reasons.includes(s.cardTitle)) existing.reasons.push(s.cardTitle);
+            }
+          }
+        }
+      }
+      shareChanges = Array.from(shareMap.values()).filter((sc) => sc.delta !== 0);
+    }
+
+    const coinCls = coinDiff > 0 ? 'is-good' : coinDiff < 0 ? 'is-bad' : 'is-neutral';
+    const currentStepRks = activeStep ? activeStep.reksadanaAfter : summary.reksadanaAfter;
+    const rksDiff = currentStepRks - summary.reksadanaBefore;
+
+    personalSummaryHtml = `
+      <div class="eco-personal-recap ${playback.isComplete ? 'is-revealed' : 'is-preview'}">
+        <div class="eco-personal-recap-head">
+          <div style="display:flex; align-items:center; gap:7px;">
+            <img src="${COIN_ICON_URL}" alt="" width="20" height="20" />
+            <strong>Ringkasan Dampak ke Saham &amp; Koinmu · Minggu ${summary.week}</strong>
+          </div>
+          <span class="tag ${playback.isComplete ? 'tag-emerald' : 'tag-gold'}">
+            ${playback.isComplete ? 'Semua Kartu Selesai ✓' : `Terakumulasi s/d Langkah ${playback.stepIndex + 1}/${playback.totalSteps}`}
+          </span>
+        </div>
+
+        <div class="eco-personal-grid">
+          <div class="eco-personal-box ${coinCls}">
+            <div class="eco-personal-label">Perubahan Koinmu</div>
+            <div class="eco-personal-big">
+              ${coinDiff > 0 ? `+${coinDiff}` : coinDiff} Koin
+            </div>
+            <div class="eco-personal-sub">
+              ${
+                coinItems.length > 0
+                  ? coinItems
+                      .map((it) => `<span class="eco-mini-tag is-${esc(it.tone)}">${esc(it.summaryText)}</span>`)
+                      .join('')
+                  : `<span>${playback.isComplete ? 'Tidak ada pemasukan/potongan koin di minggu ini.' : 'Belum ada perubahan koin hingga langkah ini.'}</span>`
+              }
+              ${
+                debtDiff > 0
+                  ? `<span class="eco-mini-tag is-warn">+${debtDiff} Utang otomatis (tagihan akhir ${debtDiff * 13} koin)</span>`
+                  : ''
+              }
+            </div>
+          </div>
+
+          <div class="eco-personal-box ${shareChanges.length > 0 ? 'is-highlight' : 'is-neutral'}">
+            <div class="eco-personal-label">Perubahan Lembar Sahammu</div>
+            <div class="eco-personal-sub" style="margin-top:4px;">
+              ${
+                shareChanges.length > 0
+                  ? shareChanges
+                      .map(
+                        (sc) => `
+                        <span class="eco-mini-tag is-${sc.delta > 0 ? 'good' : 'bad'}">
+                          ${getSectorIconImg(sc.asset, 14)}
+                          <strong>${esc(ASSET_NAMES[sc.asset])}:</strong> ${sc.before} → ${sc.after} lbr (${sc.delta > 0 ? `+${sc.delta}` : sc.delta} · ${esc(sc.reasons.join(', '))})
+                        </span>
+                      `
+                      )
+                      .join('')
+                  : `<span>${playback.isComplete ? 'Semua lembar saham di portofoliomu tetap utuh.' : 'Belum ada perubahan jumlah lembar saham hingga langkah ini.'}</span>`
+              }
+            </div>
+          </div>
+
+          <div class="eco-personal-box is-neutral">
+            <div class="eco-personal-label">Pergerakan Harga &amp; Reksadana</div>
+            <div class="eco-personal-sub" style="margin-top:4px;">
+              ${summary.slots
+                .map((s) => {
+                  const executed = playback.isComplete || playback.executedSlots.has(s.slotIndex);
+                  const curPrice = activeStep?.sectorPricesAfter?.[s.sector] ?? s.priceAfter;
+                  const shownAfter = playback.isComplete ? s.priceAfter : curPrice;
+                  if (!executed && shownAfter === s.priceBefore) {
+                    return `<span class="eco-mini-tag is-info">${esc(ASSET_SHORT[s.sector])} ${s.priceBefore} · ⏳</span>`;
+                  }
+                  const d = shownAfter - s.priceBefore;
+                  const showCrashTag = executed && s.triggeredCrash;
+                  const showSplitTag = executed && s.triggeredSplit;
+                  const cls = showCrashTag
+                    ? 'bad'
+                    : showSplitTag
+                    ? 'good'
+                    : d > 0
+                    ? 'good'
+                    : d < 0
+                    ? 'bad'
+                    : 'info';
+                  return `<span class="eco-mini-tag is-${cls}">${esc(ASSET_SHORT[s.sector])} ${s.priceBefore}→${shownAfter}${showCrashTag ? ' (Crash)' : showSplitTag ? ' (Split)' : ''}</span>`;
+                })
+                .join('')}
+              <span class="eco-mini-tag is-${rksDiff > 0 ? 'good' : rksDiff < 0 ? 'bad' : 'info'}">RKS ${summary.reksadanaBefore}→${currentStepRks}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // Timeline Interaktif Urutan Eksekusi Kartu
+  const timelineHtml =
+    steps.length > 0
+      ? `
+        <div class="eco-timeline-wrap">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px;">
+            <h3 style="font-size:0.9rem;">Urutan Eksekusi Kartu (Klik langkah untuk cek ulang di papan):</h3>
+            <span class="muted-text" style="font-size:0.74rem;">Kartu Ungu berjalan lebih dulu sesuai prioritas</span>
+          </div>
+          <div class="eco-events-list">
+            ${steps
+              .map((step, idx) => {
+                const isCur = idx === playback.stepIndex;
+                const isUpcoming = idx > playback.stepIndex;
+                const myImps = viewerPlayerId
+                  ? (step.playerImpacts ?? []).filter((i) => i.playerId === viewerPlayerId)
+                  : [];
+                return `
+                  <button
+                    type="button"
+                    class="eco-event-item cat-${esc(step.category)} is-clickable-step ${isCur ? 'is-current-step' : ''} ${isUpcoming ? 'is-upcoming-step' : ''}"
+                    data-jump-step="${idx}"
+                  >
+                    <div class="eco-event-row">
+                      <span class="eco-step-num-pill ${isCur ? 'is-current' : ''}">#${step.stepNumber}</span>
+                      <div style="flex:1; min-width:0; text-align:left;">
+                        <strong>${esc(step.headline)}</strong>
+                        <span class="eco-event-detail-inline"> — ${esc(step.detail)}</span>
+                      </div>
+                      ${
+                        myImps.length > 0
+                          ? myImps
+                              .map(
+                                (mi) =>
+                                  `<span class="eco-impact-pill is-${esc(mi.tone)}">${esc(mi.summaryText)}</span>`
+                              )
+                              .join('')
+                          : ''
+                      }
+                    </div>
+                  </button>
+                `;
+              })
+              .join('')}
+          </div>
+        </div>
+      `
+      : `
+        <h3 style="font-size:0.96rem; margin-bottom:8px;">Urutan Efek yang Dijalankan:</h3>
+        <div class="eco-events-list">
+          ${summary.events
+            .map(
+              (ev) => `
+              <div class="eco-event-item cat-${esc(ev.category)}">
+                <strong>${esc(ev.title)}:</strong> ${esc(ev.detail)}
+              </div>
+            `
+            )
+            .join('')}
+        </div>
+      `;
+
+  return spotlightHtml + cardsGridHtml + personalSummaryHtml + timelineHtml;
+}
+
+export function bindEconomyPlaybackControls(container, handlers) {
+  container.querySelector('#btn-eco-toggle-play')?.addEventListener('click', () => {
+    handlers.onEcoTogglePlay?.();
+  });
+  container.querySelector('#btn-eco-prev')?.addEventListener('click', () => {
+    handlers.onEcoStep?.(-1);
+  });
+  container.querySelector('#btn-eco-next')?.addEventListener('click', () => {
+    handlers.onEcoStep?.(1);
+  });
+  container.querySelector('#btn-eco-skip')?.addEventListener('click', () => {
+    handlers.onEcoSkip?.();
+  });
+  container.querySelectorAll('[data-jump-step]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const idx = Number(el.getAttribute('data-jump-step'));
+      if (Number.isFinite(idx)) {
+        handlers.onEcoJump?.(idx);
+      }
+    });
+  });
+}
+
 function renderEconomyStageHtml(state) {
   const summary = state.lastEconomySummary;
   if (!summary) return '';
@@ -1238,105 +1770,24 @@ function renderEconomyStageHtml(state) {
     : `Host: Mulai Minggu ${state.week + 1} Sekarang`;
 
   return `
-    <div class="surface-card stage-card">
-      <div class="stage-header">
+    <div class="surface-card stage-card eco-stage-card">
+      <div class="stage-header" style="margin-bottom:10px;">
         <div>
-          <h2>Hasil Fase Ekonomi · Minggu ${summary.week}</h2>
-          <p class="muted-text">
-            Kartu Ungu dijalankan sesuai prioritas, lalu kartu reguler, kemudian Reksadana diperbarui (${summary.reksadanaBefore} → ${summary.reksadanaAfter}).
+          <h2>Fase 4 · Kartu Ekonomi Minggu ${summary.week}</h2>
+          <p class="muted-text" style="font-size:0.82rem;">
+            Kartu dijalankan satu per satu sesuai prioritas agar setiap perubahan harga, saham, dan koinmu terlihat jelas.
           </p>
         </div>
         <span class="tag tag-purple">Siap: ${readyHumans}/${humanPlayers.length}</span>
       </div>
 
       <div class="econ-lock-banner ${econLocked ? '' : 'hidden'}" data-econ-read-lock-banner="1">
-        ⏳ Luangkan waktu membaca 4 kartu ekonomi — tombol Lanjut aktif dalam <strong><span data-econ-lock-sec="1">${liveTimer.readLockSec}</span> detik</strong> (otomatis lanjut saat timer habis).
+        ⏳ Luangkan waktu menyimak kartu ekonomi satu per satu — tombol Lanjut aktif dalam <strong><span data-econ-lock-sec="1">${liveTimer.readLockSec}</span> detik</strong>.
       </div>
 
-      <div class="economy-cards-grid">
-        ${summary.slots
-          .map((slot) => {
-            const card = slot.finalCard;
-            const artUrl = ECONOMY_CARD_ART_URLS[card.color];
-            const animateFlip = shouldAnimateEconomyFlip(state);
-            const eventCardCls = slot.triggeredCrash
-              ? 'fx-crash-card'
-              : slot.triggeredSplit
-              ? 'fx-split-card'
-              : '';
-            return `
-              <div class="eco-flip-card ${animateFlip ? 'is-unflipped' : 'is-flipped'}">
-                <div class="eco-flip-inner">
-                  <div class="eco-flip-back">
-                    <span class="eco-flip-back-label">${esc(ASSET_NAMES[slot.sector])}</span>
-                  </div>
-                  <div class="eco-flip-front eco-card eco-${esc(card.color)} ${eventCardCls}">
-                    <div class="eco-card-head">
-                      <span style="display:inline-flex; align-items:center; gap:5px;">
-                        ${getSectorIconImg(slot.sector, 17, 'sector-header-icon')}
-                        <span>${esc(ASSET_NAMES[slot.sector])}</span>
-                      </span>
-                      <span>${esc(ECO_COLOR_LABELS[card.color])}</span>
-                    </div>
-                    ${
-                      artUrl
-                        ? `
-                        <div class="eco-card-art">
-                          <img src="${artUrl}" alt="${esc(card.title)}" loading="eager" />
-                        </div>
-                      `
-                        : ''
-                    }
-                    <div class="eco-card-body">
-                      <div class="eco-card-title">${esc(card.title)}</div>
-                      <div class="eco-card-effect">${esc(card.shortEffect)}</div>
-                      ${
-                        slot.swappedFromSector
-                          ? `<span class="tag tag-purple">Tukar dari ${esc(ASSET_NAMES[slot.swappedFromSector])}</span>`
-                          : ''
-                      }
-                      ${
-                        slot.copiedFromSector
-                          ? `<span class="tag tag-purple">Salin ${esc(ASSET_NAMES[slot.copiedFromSector])}</span>`
-                          : ''
-                      }
-                      <div class="eco-card-desc">${esc(card.description)}</div>
-                      <div class="eco-price-delta">
-                        Harga: ${slot.priceBefore} → ${slot.priceAfter}
-                        ${
-                          slot.triggeredCrash
-                            ? `<span class="tag tag-red" style="gap:4px;"><img src="${CRASH_ICON_URL}" alt="" width="14" height="14" /> CRASH!</span>`
-                            : ''
-                        }
-                        ${
-                          slot.triggeredSplit
-                            ? `<span class="tag tag-emerald" style="gap:4px;"><img src="${SPLIT_ICON_URL}" alt="" width="14" height="14" /> SPLIT ×2!</span>`
-                            : ''
-                        }
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            `;
-          })
-          .join('')}
-      </div>
+      ${renderEconomySequentialBodyHtml(state, { viewerPlayerId: me.id })}
 
-      <h3 style="font-size:0.96rem; margin-bottom:8px;">Urutan Efek yang Dijalankan:</h3>
-      <div class="eco-events-list">
-        ${summary.events
-          .map(
-            (ev) => `
-            <div class="eco-event-item cat-${esc(ev.category)}">
-              <strong>${esc(ev.title)}:</strong> ${esc(ev.detail)}
-            </div>
-          `
-          )
-          .join('')}
-      </div>
-
-      <div style="display:flex; gap:10px; flex-wrap:wrap;">
+      <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:12px;">
         <button
           id="btn-economy-ready"
           class="btn btn-primary"
@@ -1346,7 +1797,7 @@ function renderEconomyStageHtml(state) {
           data-force-disabled="${amReady ? 'true' : 'false'}"
           ${amReady || econLocked ? 'disabled' : ''}
         >
-          ${econLocked ? `Baca Efek Kartu (${liveTimer.readLockSec} dtk)` : esc(readyLabel)}
+          ${econLocked ? `Simak Efek Kartu (${liveTimer.readLockSec} dtk)` : esc(readyLabel)}
         </button>
         ${
           me.isHost
@@ -1360,7 +1811,7 @@ function renderEconomyStageHtml(state) {
               data-force-disabled="false"
               ${econLocked ? 'disabled' : ''}
             >
-              ${econLocked ? `Baca Efek Kartu (${liveTimer.readLockSec} dtk)` : esc(forceLabel)}
+              ${econLocked ? `Simak Efek Kartu (${liveTimer.readLockSec} dtk)` : esc(forceLabel)}
             </button>
           `
             : ''
@@ -1371,6 +1822,7 @@ function renderEconomyStageHtml(state) {
 }
 
 function bindEconomyStageEvents(container, handlers) {
+  bindEconomyPlaybackControls(container, handlers);
   container.querySelector('#btn-economy-ready')?.addEventListener('click', () => {
     handlers.onConfirmEconomy(false);
   });

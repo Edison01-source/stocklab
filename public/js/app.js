@@ -15,6 +15,14 @@ import {
   renderJudgeAuditPanel,
 } from './judgeView.js';
 import {
+  getEconomyBoardOverride,
+  jumpToEconomyStep,
+  skipEconomyPlaybackToEnd,
+  stepEconomyPlayback,
+  syncEconomyPlayback,
+  toggleEconomyPlaybackPause,
+} from './economyPlayback.js';
+import {
   markEconomyFlipRendered,
   processGameStateFx,
   triggerPendingCardFlipElements,
@@ -46,6 +54,7 @@ let currentState = null;
 const uiDraft = {
   createHostOnly: false,
   projectorShield: false,
+  compactBoardOverride: null, // null = otomatis ringkas saat Bidding/Aksi agar semua kartu muat 1 layar
   bidAmount: 1,
   sellOrders: {},
   hideCoins: false,
@@ -225,8 +234,11 @@ function handleStateUpdate(nextState) {
   }
 
   currentState = nextState;
+  syncEconomyPlayback(() => currentState, renderAll);
   renderAll();
-  triggerPendingCardFlipElements(els.phaseStage);
+  if (!(nextState.lastEconomySummary?.steps?.length > 0)) {
+    triggerPendingCardFlipElements(els.phaseStage);
+  }
   markEconomyFlipRendered(nextState);
 }
 
@@ -340,6 +352,24 @@ function renderAll() {
   els.viewLobby.classList.add('hidden');
   els.viewGame.classList.remove('hidden');
 
+  const isOneScreenPhase =
+    currentState.phase === 'bidding' || currentState.phase === 'action';
+  const isCompactBoard =
+    uiDraft.compactBoardOverride !== null
+      ? uiDraft.compactBoardOverride
+      : isOneScreenPhase;
+  const economyOverride =
+    currentState.phase === 'economy' ? getEconomyBoardOverride(currentState) : null;
+
+  els.viewGame.classList.toggle('is-tabletop-compact', isOneScreenPhase);
+
+  const economyPlaybackHandlers = {
+    onEcoTogglePlay: () => toggleEconomyPlaybackPause(() => currentState, renderAll),
+    onEcoStep: (delta) => stepEconomyPlayback(delta, () => currentState, renderAll),
+    onEcoJump: (idx) => jumpToEconomyStep(idx, () => currentState, renderAll),
+    onEcoSkip: () => skipEconomyPlaybackToEnd(() => currentState, renderAll),
+  };
+
   // Mode Host & Juri (pembuat room memilih tidak ikut bermain)
   if (currentState.isHostViewer) {
     renderBroadcastTopBar(
@@ -360,7 +390,10 @@ function renderAll() {
       }
     );
 
-    renderPriceBoard(els.priceBoard, currentState);
+    renderPriceBoard(els.priceBoard, currentState, {
+      compact: isCompactBoard,
+      economyOverride,
+    });
     renderJudgeAuditPanel(els.hostJudgePanel, currentState, uiDraft.projectorShield);
     renderBroadcastStage(
       els.phaseStage,
@@ -368,6 +401,7 @@ function renderAll() {
       metadata,
       { projectorShield: uiDraft.projectorShield, isRoomHost: true },
       {
+        ...economyPlaybackHandlers,
         onAdvanceEconomy: () => sendWs('confirm_economy', { forceByHost: true }),
         onRestartLobby: () => sendWs('restart_lobby'),
         onLeaveRoom: leaveCurrentRoom,
@@ -390,27 +424,40 @@ function renderAll() {
     els.hostJudgePanel.innerHTML = '';
   }
 
-  renderTopBar(els.gameTopbar, currentState, uiDraft, {
-    onToggleHideCoins: () => {
-      uiDraft.hideCoins = !uiDraft.hideCoins;
-      renderAll();
-    },
-    onTogglePauseTimer: togglePauseTimer,
-    onToggleSfx: handleToggleSfx,
-    onTakeDebt: () => {
-      const me = currentState.me;
-      if (!me) return;
-      const ok = window.confirm(
-        `Ambil kartu Utang #${me.debts + 1} dari ${me.maxDebts}?\n\n• Kamu langsung menerima +10 koin sekarang.\n• Di akhir permainan akan ditagih 13 koin (pokok 10 + bunga 30%).`
-      );
-      if (ok) sendWs('take_debt');
-    },
-    onOpenRules: openRulesModal,
+  renderTopBar(
+    els.gameTopbar,
+    currentState,
+    { ...uiDraft, compactBoard: isCompactBoard },
+    {
+      onToggleHideCoins: () => {
+        uiDraft.hideCoins = !uiDraft.hideCoins;
+        renderAll();
+      },
+      onToggleCompactBoard: () => {
+        uiDraft.compactBoardOverride = !isCompactBoard;
+        renderAll();
+      },
+      onTogglePauseTimer: togglePauseTimer,
+      onToggleSfx: handleToggleSfx,
+      onTakeDebt: () => {
+        const me = currentState.me;
+        if (!me) return;
+        const ok = window.confirm(
+          `Ambil kartu Utang #${me.debts + 1} dari ${me.maxDebts}?\n\n• Kamu langsung menerima +10 koin sekarang.\n• Di akhir permainan akan ditagih 13 koin (pokok 10 + bunga 30%).`
+        );
+        if (ok) sendWs('take_debt');
+      },
+      onOpenRules: openRulesModal,
+    }
+  );
+
+  renderPriceBoard(els.priceBoard, currentState, {
+    compact: isCompactBoard,
+    economyOverride,
   });
 
-  renderPriceBoard(els.priceBoard, currentState);
-
   renderPhaseStage(els.phaseStage, currentState, metadata, uiDraft, {
+    ...economyPlaybackHandlers,
     onRerender: renderAll,
     onPickOrderCard: (slotIndex) => {
       playCardFlip();

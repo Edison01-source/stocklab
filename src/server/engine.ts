@@ -22,7 +22,12 @@ import type {
   BiddingResultEntry,
   EconomyCard,
   EconomyEventItem,
+  EconomyExecutionStep,
+  EconomyPersonalImpactItem,
+  EconomyPersonalSummary,
+  EconomyPlayerImpact,
   EconomySlotResult,
+  EconomyStepSectorChange,
   FinalStanding,
   GameLogEntry,
   GameState,
@@ -1138,13 +1143,13 @@ export function submitSellOrder(
 }
 
 function chargeMandatoryFee(
-  state: GameState,
+  _state: GameState,
   player: PlayerState,
   amount: number,
   reason: string,
   events: EconomyEventItem[]
-): number {
-  if (amount <= 0) return 0;
+): { paid: number; autoDebts: number; netCoinDelta: number } {
+  if (amount <= 0) return { paid: 0, autoDebts: 0, netCoinDelta: 0 };
   let autoDebts = 0;
   while (player.coins < amount && player.debts < MAX_DEBTS_PER_PLAYER) {
     player.debts += 1;
@@ -1161,7 +1166,17 @@ function chargeMandatoryFee(
   }
   const paid = Math.min(player.coins, amount);
   player.coins -= paid;
-  return paid;
+  return {
+    paid,
+    autoDebts,
+    netCoinDelta: autoDebts * DEBT_PRINCIPAL - paid,
+  };
+}
+
+interface PriceDeltaResult {
+  change: EconomyStepSectorChange;
+  playerImpacts: EconomyPlayerImpact[];
+  detail: string;
 }
 
 function applyPriceDelta(
@@ -1171,21 +1186,50 @@ function applyPriceDelta(
   sourceTitle: string,
   events: EconomyEventItem[],
   slotFlags: Record<SectorId, { crash: boolean; split: boolean }>
-): void {
-  if (delta === 0) return;
+): PriceDeltaResult {
   const cfg = SECTOR_CONFIGS[sector];
   const oldIdx = state.sectorTrackIndices[sector];
   const oldPrice = cfg.track[oldIdx];
+  if (delta === 0) {
+    return {
+      change: {
+        sector,
+        priceBefore: oldPrice,
+        priceAfter: oldPrice,
+        deltaSteps: 0,
+      },
+      playerImpacts: [],
+      detail: `${cfg.name} tetap di ${oldPrice}.`,
+    };
+  }
+
   const nextIdx = oldIdx + delta;
+  const playerImpacts: EconomyPlayerImpact[] = [];
 
   if (nextIdx < 0) {
     // STOCK CRASH
     let wipedTotal = 0;
     for (const p of state.players) {
-      wipedTotal += p.shares[sector];
-      p.shares[sector] = 0;
+      const before = p.shares[sector];
+      if (before > 0) {
+        wipedTotal += before;
+        p.shares[sector] = 0;
+        playerImpacts.push({
+          playerId: p.id,
+          playerName: p.name,
+          coinDelta: 0,
+          shareDelta: -before,
+          asset: sector,
+          sharesBefore: before,
+          sharesAfter: 0,
+          debtDelta: 0,
+          summaryText: `STOCK CRASH: ${before} lbr ${cfg.name} ditarik bandar (0 lbr)`,
+          tone: 'bad',
+        });
+      }
     }
     state.sectorTrackIndices[sector] = cfg.startIndex;
+    const newPrice = cfg.track[cfg.startIndex];
     slotFlags[sector].crash = true;
     const msg = `${cfg.name} jatuh melewati batas bawah (${oldPrice} ${delta} langkah) → STOCK CRASH! ${wipedTotal} lembar saham ditarik bandar, harga kembali ke 5.`;
     events.push({
@@ -1196,14 +1240,44 @@ function applyPriceDelta(
       detail: msg,
     });
     pushLog(state, msg, 'bad');
-  } else if (nextIdx >= cfg.track.length) {
+    return {
+      change: {
+        sector,
+        priceBefore: oldPrice,
+        priceAfter: newPrice,
+        deltaSteps: delta,
+        triggeredCrash: true,
+      },
+      playerImpacts,
+      detail: msg,
+    };
+  }
+
+  if (nextIdx >= cfg.track.length) {
     // STOCK SPLIT
     let addedTotal = 0;
     for (const p of state.players) {
-      addedTotal += p.shares[sector];
-      p.shares[sector] *= 2;
+      const before = p.shares[sector];
+      if (before > 0) {
+        addedTotal += before;
+        const after = before * 2;
+        p.shares[sector] = after;
+        playerImpacts.push({
+          playerId: p.id,
+          playerName: p.name,
+          coinDelta: 0,
+          shareDelta: before,
+          asset: sector,
+          sharesBefore: before,
+          sharesAfter: after,
+          debtDelta: 0,
+          summaryText: `STOCK SPLIT ×2: ${cfg.name} ${before} → ${after} lbr (+${before})`,
+          tone: 'good',
+        });
+      }
     }
     state.sectorTrackIndices[sector] = cfg.startIndex;
+    const newPrice = cfg.track[cfg.startIndex];
     slotFlags[sector].split = true;
     const msg = `${cfg.name} melewati batas atas (${oldPrice} +${delta} langkah) → STOCK SPLIT! Seluruh saham dikali 2 (+${addedTotal} lembar), harga kembali ke 5.`;
     events.push({
@@ -1214,17 +1288,39 @@ function applyPriceDelta(
       detail: msg,
     });
     pushLog(state, msg, 'special');
-  } else {
-    state.sectorTrackIndices[sector] = nextIdx;
-    const newPrice = cfg.track[nextIdx];
-    events.push({
-      id: `ev_${events.length + 1}`,
-      category: 'price',
-      sector,
-      title: `${cfg.name} (${sourceTitle})`,
-      detail: `${cfg.name} ${delta > 0 ? 'naik' : 'turun'} ${Math.abs(delta)} langkah: ${oldPrice} → ${newPrice}.`,
-    });
+    return {
+      change: {
+        sector,
+        priceBefore: oldPrice,
+        priceAfter: newPrice,
+        deltaSteps: delta,
+        triggeredSplit: true,
+      },
+      playerImpacts,
+      detail: msg,
+    };
   }
+
+  state.sectorTrackIndices[sector] = nextIdx;
+  const newPrice = cfg.track[nextIdx];
+  const msg = `${cfg.name} ${delta > 0 ? 'naik' : 'turun'} ${Math.abs(delta)} langkah: ${oldPrice} → ${newPrice}.`;
+  events.push({
+    id: `ev_${events.length + 1}`,
+    category: 'price',
+    sector,
+    title: `${cfg.name} (${sourceTitle})`,
+    detail: msg,
+  });
+  return {
+    change: {
+      sector,
+      priceBefore: oldPrice,
+      priceAfter: newPrice,
+      deltaSteps: delta,
+    },
+    playerImpacts,
+    detail: msg,
+  };
 }
 
 function resolveEconomyPhase(state: GameState): void {
@@ -1239,18 +1335,42 @@ function resolveEconomyPhase(state: GameState): void {
     p.peekedEconomy = null;
   }
 
-  const priceBeforeBySector: Record<SectorId, number> = {
+  const snapshotPrices = (): Record<SectorId, number> => ({
     keuangan: getSectorPrice(state, 'keuangan'),
     konsumer: getSectorPrice(state, 'konsumer'),
     agrikultur: getSectorPrice(state, 'agrikultur'),
     tambang: getSectorPrice(state, 'tambang'),
-  };
+  });
+  const snapshotTrackIndices = (): Record<SectorId, number> => ({
+    keuangan: state.sectorTrackIndices.keuangan,
+    konsumer: state.sectorTrackIndices.konsumer,
+    agrikultur: state.sectorTrackIndices.agrikultur,
+    tambang: state.sectorTrackIndices.tambang,
+  });
+
+  const priceBeforeBySector = snapshotPrices();
+  const initialSectorTrackIndices = snapshotTrackIndices();
   const reksadanaBefore = getReksadanaPrice(state);
+
+  // Snapshot kondisi awal tiap pemain untuk ringkasan dampak personal
+  const playerBeforeMap = new Map<
+    string,
+    { coins: number; debts: number; shares: Record<AssetId, number> }
+  >();
+  for (const p of state.players) {
+    playerBeforeMap.set(p.id, {
+      coins: p.coins,
+      debts: p.debts,
+      shares: { ...p.shares },
+    });
+  }
 
   const originalCards: EconomyCard[] = [...drawn];
   const activeCards: EconomyCard[] = [...drawn];
   const swappedFrom: Array<SectorId | undefined> = [undefined, undefined, undefined, undefined];
   const copiedFrom: Array<SectorId | undefined> = [undefined, undefined, undefined, undefined];
+  const slotExecutionOrder: Array<number | undefined> = [undefined, undefined, undefined, undefined];
+  let nextSlotOrder = 1;
 
   const slotFlags: Record<SectorId, { crash: boolean; split: boolean }> = {
     keuangan: { crash: false, split: false },
@@ -1259,22 +1379,87 @@ function resolveEconomyPhase(state: GameState): void {
     tambang: { crash: false, split: false },
   };
   const events: EconomyEventItem[] = [];
+  const steps: EconomyExecutionStep[] = [];
+
+  const markSlotExecuted = (slotIdx: number | null) => {
+    if (slotIdx !== null && slotIdx >= 0 && slotIdx < 4 && slotExecutionOrder[slotIdx] === undefined) {
+      slotExecutionOrder[slotIdx] = nextSlotOrder++;
+    }
+  };
+
+  const pushStep = (spec: {
+    slotIndex: number | null;
+    sector: SectorId | 'reksadana' | null;
+    cardTitle: string;
+    cardColor: EconomyCard['color'] | 'reksadana';
+    phaseTag: string;
+    headline: string;
+    detail: string;
+    category: EconomyEventItem['category'];
+    triggeredCrash?: boolean;
+    triggeredSplit?: boolean;
+    affectedSectors?: EconomyStepSectorChange[];
+    playerImpacts?: EconomyPlayerImpact[];
+  }) => {
+    markSlotExecuted(spec.slotIndex);
+    steps.push({
+      stepNumber: steps.length + 1,
+      slotIndex: spec.slotIndex,
+      sector: spec.sector,
+      cardTitle: spec.cardTitle,
+      cardColor: spec.cardColor,
+      phaseTag: spec.phaseTag,
+      headline: spec.headline,
+      detail: spec.detail,
+      category: spec.category,
+      triggeredCrash: Boolean(spec.triggeredCrash),
+      triggeredSplit: Boolean(spec.triggeredSplit),
+      sectorPricesAfter: snapshotPrices(),
+      sectorTrackIndicesAfter: snapshotTrackIndices(),
+      reksadanaAfter: getReksadanaPrice(state),
+      affectedSectors: spec.affectedSectors ?? [],
+      playerImpacts: spec.playerImpacts ?? [],
+    });
+  };
 
   // LANGKAH 1: Restrukturisasi Ekonomi membatalkan seluruh efek kartu ekonomi minggu ini
   const restrukIdx = activeCards.findIndex(
     (c) => c.type === 'restrukturisasi_ekonomi'
   );
   if (restrukIdx !== -1) {
-    for (const s of SECTOR_IDS) {
+    const affectedSectors: EconomyStepSectorChange[] = [];
+    for (const s of state.sectorOrder) {
+      const beforeP = getSectorPrice(state, s);
       state.sectorTrackIndices[s] = SECTOR_CONFIGS[s].startIndex;
+      const afterP = getSectorPrice(state, s);
+      if (beforeP !== afterP) {
+        affectedSectors.push({
+          sector: s,
+          priceBefore: beforeP,
+          priceAfter: afterP,
+          deltaSteps: afterP - beforeP,
+        });
+      }
     }
-    const msg = `Restrukturisasi Ekonomi (${SECTOR_CONFIGS[state.sectorOrder[restrukIdx]].name}) membatalkan seluruh efek kartu ekonomi minggu ini! Semua sektor kembali ke harga awal (5).`;
+    const restrukSector = state.sectorOrder[restrukIdx];
+    const msg = `Restrukturisasi Ekonomi (${SECTOR_CONFIGS[restrukSector].name}) membatalkan seluruh efek kartu ekonomi minggu ini! Semua sektor kembali ke harga awal (5).`;
     events.push({
       id: `ev_${events.length + 1}`,
       category: 'priority',
-      sector: state.sectorOrder[restrukIdx],
+      sector: restrukSector,
       title: 'Restrukturisasi Ekonomi',
       detail: msg,
+    });
+    pushStep({
+      slotIndex: restrukIdx,
+      sector: restrukSector,
+      cardTitle: 'Restrukturisasi Ekonomi',
+      cardColor: 'ungu',
+      phaseTag: 'Prioritas · Pembatalan',
+      headline: 'Restrukturisasi Ekonomi — Semua Harga Kembali ke 5',
+      detail: msg,
+      category: 'priority',
+      affectedSectors,
     });
     pushLog(state, msg, 'special');
   } else {
@@ -1291,12 +1476,23 @@ function resolveEconomyPhase(state: GameState): void {
       swappedFrom[tambangSlot] = originSector;
       swappedFrom[oilIdx] = 'tambang';
 
+      const detail = `World Oil Regulation di ${SECTOR_CONFIGS[originSector].name} bertukar kartu dengan ${temp.title} di sektor Tambang.`;
       events.push({
         id: `ev_${events.length + 1}`,
         category: 'priority',
         sector: 'tambang',
         title: 'World Oil Regulation (Tukar Posisi)',
-        detail: `World Oil Regulation di ${SECTOR_CONFIGS[originSector].name} bertukar kartu dengan ${temp.title} di sektor Tambang.`,
+        detail,
+      });
+      pushStep({
+        slotIndex: tambangSlot,
+        sector: 'tambang',
+        cardTitle: 'World Oil Regulation',
+        cardColor: 'ungu',
+        phaseTag: 'Prioritas · Tukar Posisi',
+        headline: `World Oil Regulation berpindah ke Tambang`,
+        detail,
+        category: 'priority',
       });
     }
 
@@ -1315,24 +1511,56 @@ function resolveEconomyPhase(state: GameState): void {
       return activeCards[neighborSlot];
     });
 
+    const getDisplayTitle = (slot: number, effCard: EconomyCard): string => {
+      if (activeCards[slot].type === 'merger') {
+        return `Merger → ${effCard.title}`;
+      }
+      return effCard.title;
+    };
+
     // LANGKAH 4: Resesi berjalan SEBELUM efek kartu lainnya
     for (let slot = 0; slot < 4; slot++) {
       if (effectiveCards[slot].type === 'resesi') {
+        const slotSector = state.sectorOrder[slot];
         const affected: string[] = [];
+        const affectedSectors: EconomyStepSectorChange[] = [];
+        const impacts: EconomyPlayerImpact[] = [];
+        let anyCrash = false;
+
         for (const s of state.sectorOrder) {
           if (getSectorPrice(state, s) > 5) {
-            applyPriceDelta(state, s, -1, 'Resesi', events, slotFlags);
-            affected.push(SECTOR_CONFIGS[s].name);
+            const res = applyPriceDelta(state, s, -1, 'Resesi', events, slotFlags);
+            affected.push(`${SECTOR_CONFIGS[s].name} (${res.change.priceBefore}→${res.change.priceAfter})`);
+            affectedSectors.push(res.change);
+            impacts.push(...res.playerImpacts);
+            if (res.change.triggeredCrash) anyCrash = true;
           }
         }
+        const detail =
+          affected.length > 0
+            ? `Semua sektor di atas harga awal (5) turun 1 poin: ${affected.join(', ')}.`
+            : 'Tidak ada sektor dengan harga di atas 5 sehingga Resesi tidak menurunkan harga.';
         if (affected.length === 0) {
           events.push({
             id: `ev_${events.length + 1}`,
             category: 'priority',
             title: 'Resesi',
-            detail: 'Tidak ada sektor dengan harga di atas 5 sehingga Resesi tidak menurunkan harga.',
+            detail,
           });
         }
+        pushStep({
+          slotIndex: slot,
+          sector: slotSector,
+          cardTitle: getDisplayTitle(slot, effectiveCards[slot]),
+          cardColor: activeCards[slot].color,
+          phaseTag: 'Prioritas · Pra-Efek',
+          headline: `${getDisplayTitle(slot, effectiveCards[slot])} (${SECTOR_CONFIGS[slotSector].name})`,
+          detail,
+          category: anyCrash ? 'crash' : 'priority',
+          triggeredCrash: anyCrash,
+          affectedSectors,
+          playerImpacts: impacts,
+        });
       }
     }
 
@@ -1344,10 +1572,11 @@ function resolveEconomyPhase(state: GameState): void {
       const card = effectiveCards[slot];
       const sector = state.sectorOrder[slot];
       const sectorName = SECTOR_CONFIGS[sector].name;
+      const displayTitle = getDisplayTitle(slot, card);
 
       switch (card.type) {
         case 'world_oil_regulation': {
-          applyPriceDelta(
+          const res = applyPriceDelta(
             state,
             sector,
             1,
@@ -1355,11 +1584,24 @@ function resolveEconomyPhase(state: GameState): void {
             events,
             slotFlags
           );
+          pushStep({
+            slotIndex: slot,
+            sector,
+            cardTitle: displayTitle,
+            cardColor: activeCards[slot].color,
+            phaseTag: 'Prioritas Ungu',
+            headline: `${displayTitle} — ${sectorName} (${res.change.priceBefore} → ${res.change.priceAfter})`,
+            detail: res.detail,
+            category: res.change.triggeredSplit ? 'split' : 'price',
+            triggeredSplit: res.change.triggeredSplit,
+            affectedSectors: [res.change],
+            playerImpacts: res.playerImpacts,
+          });
           break;
         }
 
         case 'tax_amnesty': {
-          applyPriceDelta(state, sector, 1, 'Tax Amnesty', events, slotFlags);
+          const res = applyPriceDelta(state, sector, 1, 'Tax Amnesty', events, slotFlags);
           events.push({
             id: `ev_${events.length + 1}`,
             category: 'priority',
@@ -1367,34 +1609,74 @@ function resolveEconomyPhase(state: GameState): void {
             title: 'Bonus Tax Amnesty',
             detail: `Setiap kartu Hijau pada minggu ini mendapat tambahan +1 poin.`,
           });
+          pushStep({
+            slotIndex: slot,
+            sector,
+            cardTitle: displayTitle,
+            cardColor: activeCards[slot].color,
+            phaseTag: 'Prioritas Ungu',
+            headline: `${displayTitle} — ${sectorName} +1 & Semua Kartu Hijau +1`,
+            detail: `${res.detail} Semua kartu Hijau minggu ini juga mendapat bonus +1 poin.`,
+            category: res.change.triggeredSplit ? 'split' : 'priority',
+            triggeredSplit: res.change.triggeredSplit,
+            affectedSectors: [res.change],
+            playerImpacts: res.playerImpacts,
+          });
           break;
         }
 
         case 'penerbitan_saham': {
           const recipients: string[] = [];
+          const impacts: EconomyPlayerImpact[] = [];
           for (const p of state.players) {
             if (p.shares[sector] >= 1) {
+              const before = p.shares[sector];
               p.shares[sector] += 1;
               recipients.push(p.name);
+              impacts.push({
+                playerId: p.id,
+                playerName: p.name,
+                coinDelta: 0,
+                shareDelta: 1,
+                asset: sector,
+                sharesBefore: before,
+                sharesAfter: before + 1,
+                debtDelta: 0,
+                summaryText: `Bonus +1 saham ${sectorName} (${before} → ${before + 1} lbr)`,
+                tone: 'good',
+              });
             }
           }
+          const detail =
+            recipients.length > 0
+              ? `${recipients.join(', ')} masing-masing mendapat +1 saham ${sectorName}.`
+              : `Tidak ada pemain yang memiliki saham ${sectorName}.`;
           events.push({
             id: `ev_${events.length + 1}`,
             category: 'shares',
             sector,
             title: `Penerbitan Saham Baru — ${sectorName}`,
-            detail:
-              recipients.length > 0
-                ? `${recipients.join(', ')} masing-masing mendapat +1 saham ${sectorName}.`
-                : `Tidak ada pemain yang memiliki saham ${sectorName}.`,
+            detail,
+          });
+          pushStep({
+            slotIndex: slot,
+            sector,
+            cardTitle: displayTitle,
+            cardColor: activeCards[slot].color,
+            phaseTag: 'Prioritas Ungu',
+            headline: `${displayTitle} — ${sectorName} (+1 Saham Pemilik)`,
+            detail,
+            category: 'shares',
+            playerImpacts: impacts,
           });
           break;
         }
 
         case 'buyback': {
-          applyPriceDelta(state, sector, 1, 'Buyback', events, slotFlags);
+          const res = applyPriceDelta(state, sector, 1, 'Buyback', events, slotFlags);
           const sellPrice = getSectorPrice(state, sector);
           const soldList: string[] = [];
+          const impacts: EconomyPlayerImpact[] = [...res.playerImpacts];
           for (const p of state.players) {
             const count = p.shares[sector];
             if (count > 0) {
@@ -1402,8 +1684,24 @@ function resolveEconomyPhase(state: GameState): void {
               p.coins += proceeds;
               p.shares[sector] = 0;
               soldList.push(`${p.name} (${count} lbr → +${proceeds} koin)`);
+              impacts.push({
+                playerId: p.id,
+                playerName: p.name,
+                coinDelta: proceeds,
+                shareDelta: -count,
+                asset: sector,
+                sharesBefore: count,
+                sharesAfter: 0,
+                debtDelta: 0,
+                summaryText: `Buyback Paksa: ${count} lbr ${sectorName} terjual @${sellPrice} → +${proceeds} Koin`,
+                tone: 'good',
+              });
             }
           }
+          const detail =
+            soldList.length > 0
+              ? `${res.detail} Seluruh saham ${sectorName} dijual paksa di harga ${sellPrice}: ${soldList.join(', ')}.`
+              : `${res.detail} Tidak ada saham ${sectorName} beredar untuk dijual paksa.`;
           events.push({
             id: `ev_${events.length + 1}`,
             category: 'cash',
@@ -1414,50 +1712,114 @@ function resolveEconomyPhase(state: GameState): void {
                 ? `Seluruh saham ${sectorName} dijual paksa di harga ${sellPrice}: ${soldList.join(', ')}.`
                 : `Tidak ada saham ${sectorName} beredar untuk dijual paksa.`,
           });
+          pushStep({
+            slotIndex: slot,
+            sector,
+            cardTitle: displayTitle,
+            cardColor: activeCards[slot].color,
+            phaseTag: 'Prioritas Ungu',
+            headline: `${displayTitle} — ${sectorName} Naik ke ${sellPrice} & Jual Paksa`,
+            detail,
+            category: res.change.triggeredSplit ? 'split' : 'cash',
+            triggeredSplit: res.change.triggeredSplit,
+            affectedSectors: [res.change],
+            playerImpacts: impacts,
+          });
           break;
         }
 
         case 'extra_fee': {
           const payers: string[] = [];
+          const impacts: EconomyPlayerImpact[] = [];
           for (const p of state.players) {
             const count = p.shares[sector];
             if (count > 0) {
-              const paid = chargeMandatoryFee(
+              const charged = chargeMandatoryFee(
                 state,
                 p,
                 count,
                 `Extra Fee ${sectorName}`,
                 events
               );
-              payers.push(`${p.name} (-${paid} koin)`);
+              payers.push(`${p.name} (-${charged.paid} koin)`);
+              impacts.push({
+                playerId: p.id,
+                playerName: p.name,
+                coinDelta: charged.netCoinDelta,
+                shareDelta: 0,
+                asset: sector,
+                debtDelta: charged.autoDebts,
+                summaryText:
+                  charged.autoDebts > 0
+                    ? `Extra Fee ${sectorName} (${count} lbr): −${charged.paid} Koin + Utang otomatis (+${charged.autoDebts * DEBT_PRINCIPAL})`
+                    : `Extra Fee ${sectorName} (${count} lbr): −${charged.paid} Koin`,
+                tone: 'bad',
+              });
             }
           }
+          const detail =
+            payers.length > 0
+              ? `Pemilik saham ${sectorName} membayar 1 koin/saham: ${payers.join(', ')}.`
+              : `Tidak ada pemilik saham ${sectorName} yang dikenai Extra Fee.`;
           events.push({
             id: `ev_${events.length + 1}`,
             category: 'cash',
             sector,
             title: `Extra Fee — ${sectorName}`,
-            detail:
-              payers.length > 0
-                ? `Pemilik saham ${sectorName} membayar 1 koin/saham: ${payers.join(', ')}.`
-                : `Tidak ada pemilik saham ${sectorName} yang dikenai Extra Fee.`,
+            detail,
+          });
+          pushStep({
+            slotIndex: slot,
+            sector,
+            cardTitle: displayTitle,
+            cardColor: activeCards[slot].color,
+            phaseTag: 'Prioritas Ungu',
+            headline: `${displayTitle} — ${sectorName} (1 Koin/Saham)`,
+            detail,
+            category: 'cash',
+            playerImpacts: impacts,
           });
           break;
         }
 
         case 'pajak_jalan': {
           const payers: string[] = [];
+          const impacts: EconomyPlayerImpact[] = [];
           for (let rankIdx = 0; rankIdx < state.turnOrder.length; rankIdx++) {
             const p = getPlayerOrThrow(state, state.turnOrder[rankIdx]);
             const fee = rankIdx + 1;
-            const paid = chargeMandatoryFee(state, p, fee, 'Pajak Jalan', events);
-            payers.push(`#${fee} ${p.name} (-${paid} koin)`);
+            const charged = chargeMandatoryFee(state, p, fee, 'Pajak Jalan', events);
+            payers.push(`#${fee} ${p.name} (-${charged.paid} koin)`);
+            impacts.push({
+              playerId: p.id,
+              playerName: p.name,
+              coinDelta: charged.netCoinDelta,
+              shareDelta: 0,
+              debtDelta: charged.autoDebts,
+              summaryText:
+                charged.autoDebts > 0
+                  ? `Pajak Jalan (Urutan #${fee}): −${charged.paid} Koin + Utang otomatis (+${charged.autoDebts * DEBT_PRINCIPAL})`
+                  : `Pajak Jalan (Urutan #${fee}): −${charged.paid} Koin`,
+              tone: 'bad',
+            });
           }
+          const detail = `Setiap pemain membayar sesuai urutan jalannya: ${payers.join(', ')}.`;
           events.push({
             id: `ev_${events.length + 1}`,
             category: 'cash',
             title: 'Pajak Jalan',
-            detail: `Setiap pemain membayar sesuai urutan jalannya: ${payers.join(', ')}.`,
+            detail,
+          });
+          pushStep({
+            slotIndex: slot,
+            sector,
+            cardTitle: displayTitle,
+            cardColor: activeCards[slot].color,
+            phaseTag: 'Prioritas Ungu',
+            headline: `${displayTitle} — Bayar Sesuai Urutan Giliran`,
+            detail,
+            category: 'cash',
+            playerImpacts: impacts,
           });
           break;
         }
@@ -1472,77 +1834,120 @@ function resolveEconomyPhase(state: GameState): void {
       const card = effectiveCards[slot];
       const sector = state.sectorOrder[slot];
       const sectorName = SECTOR_CONFIGS[sector].name;
+      const displayTitle = getDisplayTitle(slot, card);
+
+      const recordPriceCardStep = (delta: number, label: string) => {
+        const res = applyPriceDelta(state, sector, delta, label, events, slotFlags);
+        const headline = res.change.triggeredCrash
+          ? `STOCK CRASH — ${sectorName}! (Saham Ditarik, Harga → 5)`
+          : res.change.triggeredSplit
+          ? `STOCK SPLIT ×2 — ${sectorName}! (Saham ×2, Harga → 5)`
+          : `${displayTitle} — ${sectorName} (${res.change.priceBefore} → ${res.change.priceAfter})`;
+        pushStep({
+          slotIndex: slot,
+          sector,
+          cardTitle: displayTitle,
+          cardColor: activeCards[slot].color,
+          phaseTag: activeCards[slot].type === 'merger' ? 'Prioritas (Merger)' : 'Kartu Reguler',
+          headline,
+          detail: res.detail,
+          category: res.change.triggeredCrash
+            ? 'crash'
+            : res.change.triggeredSplit
+            ? 'split'
+            : 'price',
+          triggeredCrash: res.change.triggeredCrash,
+          triggeredSplit: res.change.triggeredSplit,
+          affectedSectors: [res.change],
+          playerImpacts: res.playerImpacts,
+        });
+      };
 
       switch (card.type) {
         case 'anjlok':
-          applyPriceDelta(state, sector, -1, 'Anjlok', events, slotFlags);
+          recordPriceCardStep(-1, 'Anjlok');
           break;
         case 'terjun':
-          applyPriceDelta(state, sector, -2, 'Terjun', events, slotFlags);
+          recordPriceCardStep(-2, 'Terjun');
           break;
         case 'crash':
-          applyPriceDelta(state, sector, -3, 'Crash', events, slotFlags);
+          recordPriceCardStep(-3, 'Crash');
           break;
         case 'naik':
-          applyPriceDelta(
-            state,
-            sector,
-            1 + greenBonus,
-            greenBonus > 0 ? `Naik + Tax Amnesty` : 'Naik',
-            events,
-            slotFlags
-          );
+          recordPriceCardStep(1 + greenBonus, greenBonus > 0 ? 'Naik + Tax Amnesty' : 'Naik');
           break;
         case 'melaju':
-          applyPriceDelta(
-            state,
-            sector,
-            2 + greenBonus,
-            greenBonus > 0 ? `Melaju + Tax Amnesty` : 'Melaju',
-            events,
-            slotFlags
-          );
+          recordPriceCardStep(2 + greenBonus, greenBonus > 0 ? 'Melaju + Tax Amnesty' : 'Melaju');
           break;
         case 'boom':
-          applyPriceDelta(
-            state,
-            sector,
-            3 + greenBonus,
-            greenBonus > 0 ? `Boom + Tax Amnesty` : 'Boom',
-            events,
-            slotFlags
-          );
+          recordPriceCardStep(3 + greenBonus, greenBonus > 0 ? 'Boom + Tax Amnesty' : 'Boom');
           break;
         case 'dividen': {
           const payouts: string[] = [];
+          const impacts: EconomyPlayerImpact[] = [];
           for (const p of state.players) {
             const count = p.shares[sector];
             if (count > 0) {
               p.coins += count;
               payouts.push(`${p.name} (+${count} koin)`);
+              impacts.push({
+                playerId: p.id,
+                playerName: p.name,
+                coinDelta: count,
+                shareDelta: 0,
+                asset: sector,
+                debtDelta: 0,
+                summaryText: `Dividen ${sectorName} (${count} lbr): +${count} Koin`,
+                tone: 'good',
+              });
             }
           }
+          const detail =
+            payouts.length > 0
+              ? `Pembagian 1 koin/saham ${sectorName}: ${payouts.join(', ')}.`
+              : `Tidak ada pemegang saham ${sectorName} untuk menerima dividen.`;
           events.push({
             id: `ev_${events.length + 1}`,
             category: 'cash',
             sector,
             title: `Dividen — ${sectorName}`,
-            detail:
-              payouts.length > 0
-                ? `Pembagian 1 koin/saham ${sectorName}: ${payouts.join(', ')}.`
-                : `Tidak ada pemegang saham ${sectorName} untuk menerima dividen.`,
+            detail,
+          });
+          pushStep({
+            slotIndex: slot,
+            sector,
+            cardTitle: displayTitle,
+            cardColor: activeCards[slot].color,
+            phaseTag: activeCards[slot].type === 'merger' ? 'Prioritas (Merger)' : 'Kartu Reguler',
+            headline: `${displayTitle} — ${sectorName} (+1 Koin/Saham)`,
+            detail,
+            category: 'cash',
+            playerImpacts: impacts,
           });
           break;
         }
-        case 'sideways':
+        case 'sideways': {
+          const curP = getSectorPrice(state, sector);
+          const detail = `Harga ${sectorName} tetap di ${curP}.`;
           events.push({
             id: `ev_${events.length + 1}`,
             category: 'info',
             sector,
             title: `Sideways — ${sectorName}`,
-            detail: `Harga ${sectorName} tetap di ${getSectorPrice(state, sector)}.`,
+            detail,
+          });
+          pushStep({
+            slotIndex: slot,
+            sector,
+            cardTitle: displayTitle,
+            cardColor: activeCards[slot].color,
+            phaseTag: activeCards[slot].type === 'merger' ? 'Prioritas (Merger)' : 'Kartu Reguler',
+            headline: `${displayTitle} — ${sectorName} Tetap (${curP})`,
+            detail,
+            category: 'info',
           });
           break;
+        }
         default:
           break;
       }
@@ -1551,26 +1956,123 @@ function resolveEconomyPhase(state: GameState): void {
     // LANGKAH 8: Stimulus Ekonomi dijalankan SETELAH efek kartu ekonomi lainnya
     for (let slot = 0; slot < 4; slot++) {
       if (effectiveCards[slot].type === 'stimulus_ekonomi') {
+        const slotSector = state.sectorOrder[slot];
         const affected: string[] = [];
+        const affectedSectors: EconomyStepSectorChange[] = [];
+        const impacts: EconomyPlayerImpact[] = [];
+        let anySplit = false;
+
         for (const s of state.sectorOrder) {
           if (getSectorPrice(state, s) < 5) {
-            applyPriceDelta(state, s, 1, 'Stimulus Ekonomi', events, slotFlags);
-            affected.push(SECTOR_CONFIGS[s].name);
+            const res = applyPriceDelta(state, s, 1, 'Stimulus Ekonomi', events, slotFlags);
+            affected.push(`${SECTOR_CONFIGS[s].name} (${res.change.priceBefore}→${res.change.priceAfter})`);
+            affectedSectors.push(res.change);
+            impacts.push(...res.playerImpacts);
+            if (res.change.triggeredSplit) anySplit = true;
           }
         }
+        const detail =
+          affected.length > 0
+            ? `Semua sektor di bawah harga awal (5) naik 1 poin: ${affected.join(', ')}.`
+            : 'Tidak ada sektor dengan harga di bawah 5 sehingga Stimulus tidak menaikkan harga.';
         if (affected.length === 0) {
           events.push({
             id: `ev_${events.length + 1}`,
             category: 'priority',
             title: 'Stimulus Ekonomi',
-            detail: 'Tidak ada sektor dengan harga di bawah 5 sehingga Stimulus tidak menaikkan harga.',
+            detail,
           });
         }
+        pushStep({
+          slotIndex: slot,
+          sector: slotSector,
+          cardTitle: getDisplayTitle(slot, effectiveCards[slot]),
+          cardColor: activeCards[slot].color,
+          phaseTag: 'Prioritas · Pasca-Efek',
+          headline: `${getDisplayTitle(slot, effectiveCards[slot])} (${SECTOR_CONFIGS[slotSector].name})`,
+          detail,
+          category: anySplit ? 'split' : 'priority',
+          triggeredSplit: anySplit,
+          affectedSectors,
+          playerImpacts: impacts,
+        });
       }
     }
   }
 
   const reksadanaAfter = getReksadanaPrice(state);
+  const [rksLeft, rksRight] = getReksadanaLinkedSectors(state);
+  if (reksadanaAfter !== reksadanaBefore) {
+    const leftP = getSectorPrice(state, rksLeft);
+    const rightP = getSectorPrice(state, rksRight);
+    pushStep({
+      slotIndex: null,
+      sector: 'reksadana',
+      cardTitle: 'Reksadana',
+      cardColor: 'reksadana',
+      phaseTag: 'Penyesuaian Akhir',
+      headline: `Reksadana Diperbarui: ${reksadanaBefore} → ${reksadanaAfter}`,
+      detail: `Harga Reksadana dihitung ulang dari rata-rata ${SECTOR_CONFIGS[rksLeft].name} (${leftP}) & ${SECTOR_CONFIGS[rksRight].name} (${rightP}): ⌊(${leftP} + ${rightP}) / 2⌋ = ${reksadanaAfter}.`,
+      category: 'price',
+    });
+  }
+
+  // Susun ringkasan dampak personal per pemain (exact coin, debt & share diff)
+  const personalImpacts: Record<string, EconomyPersonalSummary> = {};
+  for (const p of state.players) {
+    const before = playerBeforeMap.get(p.id)!;
+    const items: EconomyPersonalImpactItem[] = [];
+    const reasonsByAsset = new Map<AssetId, string[]>();
+
+    for (const step of steps) {
+      for (const imp of step.playerImpacts) {
+        if (imp.playerId !== p.id) continue;
+        items.push({
+          stepNumber: step.stepNumber,
+          cardTitle: step.cardTitle,
+          sector: step.sector,
+          coinDelta: imp.coinDelta,
+          shareDelta: imp.shareDelta,
+          asset: imp.asset,
+          sharesBefore: imp.sharesBefore,
+          sharesAfter: imp.sharesAfter,
+          debtDelta: imp.debtDelta,
+          summaryText: imp.summaryText,
+          tone: imp.tone,
+        });
+        if (imp.asset && imp.shareDelta !== 0) {
+          const list = reasonsByAsset.get(imp.asset) ?? [];
+          list.push(step.cardTitle);
+          reasonsByAsset.set(imp.asset, list);
+        }
+      }
+    }
+
+    const shareChanges: EconomyPersonalSummary['shareChanges'] = [];
+    for (const asset of ASSET_IDS) {
+      const sBefore = before.shares[asset] ?? 0;
+      const sAfter = p.shares[asset] ?? 0;
+      if (sBefore !== sAfter) {
+        shareChanges.push({
+          asset,
+          before: sBefore,
+          after: sAfter,
+          delta: sAfter - sBefore,
+          reasons: reasonsByAsset.get(asset) ?? ['Kartu Ekonomi'],
+        });
+      }
+    }
+
+    personalImpacts[p.id] = {
+      playerId: p.id,
+      playerName: p.name,
+      totalCoinDelta: p.coins - before.coins,
+      totalDebtDelta: p.debts - before.debts,
+      shareChanges,
+      items,
+    };
+  }
+
   const slots: EconomySlotResult[] = state.sectorOrder.map((sector, idx) => ({
     slotIndex: idx,
     sector,
@@ -1582,6 +2084,7 @@ function resolveEconomyPhase(state: GameState): void {
     priceAfter: getSectorPrice(state, sector),
     triggeredCrash: slotFlags[sector].crash,
     triggeredSplit: slotFlags[sector].split,
+    executionOrder: slotExecutionOrder[idx],
   }));
 
   // Bot otomatis siap lanjut
@@ -1594,6 +2097,10 @@ function resolveEconomyPhase(state: GameState): void {
     reksadanaBefore,
     reksadanaAfter,
     readyPlayerIds: botIds,
+    initialSectorPrices: priceBeforeBySector,
+    initialSectorTrackIndices,
+    steps,
+    personalImpacts,
   };
   state.phase = 'economy';
 

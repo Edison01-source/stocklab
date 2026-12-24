@@ -30,8 +30,8 @@ export function renderTopBar(container, state, uiState, handlers) {
       <span class="week-pill">M${state.week}/${state.maxWeeks}</span>
       <div>
         <div class="phase-label">${esc(PHASE_LABELS[state.phase] ?? state.phase)}</div>
-        <div style="font-size:0.78rem; color:var(--ink-muted);">
-          Room <strong>${esc(state.roomCode)}</strong> · Deck Bursa: ${state.marketDeckCount} · Deck Ekonomi: ${state.economyDeckCount}${(state.spectatorCount ?? 0) > 0 ? ` · Penonton: ${state.spectatorCount}` : ''}
+        <div class="topbar-sub">
+          Room <strong>${esc(state.roomCode)}</strong> · Bursa: ${state.marketDeckCount} · Ekonomi: ${state.economyDeckCount}${(state.spectatorCount ?? 0) > 0 ? ` · Penonton: ${state.spectatorCount}` : ''}
         </div>
       </div>
     </div>
@@ -67,6 +67,20 @@ export function renderTopBar(container, state, uiState, handlers) {
     }
 
     <div class="topbar-actions">
+      ${
+        handlers.onToggleCompactBoard
+          ? `
+          <button
+            id="btn-toggle-compact-board"
+            class="btn btn-ghost btn-sm"
+            type="button"
+            title="${uiState.compactBoard ? 'Tampilkan tangga harga penuh' : 'Ringkas papan harga agar semua kartu muat 1 layar'}"
+          >
+            ${uiState.compactBoard ? 'Tangga Harga ▾' : 'Mode 1 Layar ▴'}
+          </button>
+        `
+          : ''
+      }
       <button
         id="btn-toggle-sfx"
         class="btn btn-ghost btn-sm sfx-btn"
@@ -85,11 +99,17 @@ export function renderTopBar(container, state, uiState, handlers) {
   container.querySelector('#btn-rules-game')?.addEventListener('click', handlers.onOpenRules);
   container.querySelector('#btn-toggle-sfx')?.addEventListener('click', handlers.onToggleSfx);
   container
+    .querySelector('#btn-toggle-compact-board')
+    ?.addEventListener('click', handlers.onToggleCompactBoard);
+  container
     .querySelector('#btn-toggle-pause-timer')
     ?.addEventListener('click', handlers.onTogglePauseTimer);
 }
 
-export function renderPriceBoard(container, state) {
+export function renderPriceBoard(container, state, options = {}) {
+  const { compact = false, economyOverride = null } = options;
+  container.classList.toggle('is-compact', Boolean(compact));
+
   const [s0, s1, s2, s3] = state.sectorOrder;
   const columns = [s0, s1, 'reksadana', s2, s3];
 
@@ -100,32 +120,74 @@ export function renderPriceBoard(container, state) {
     }
   }
 
+  const affectedMap = new Map();
+  if (economyOverride?.affectedSectors) {
+    for (const a of economyOverride.affectedSectors) {
+      affectedMap.set(a.sector, a);
+    }
+  }
+
+  const getEffectivePrice = (secId) =>
+    economyOverride?.sectorPrices?.[secId] ?? state.sectors[secId]?.price ?? 5;
+  const getEffectiveTrackIdx = (secId) =>
+    economyOverride?.sectorTrackIndices?.[secId] ?? state.sectors[secId]?.trackIndex ?? 0;
+  const effectiveReksadana = economyOverride?.reksadanaPrice ?? state.reksadanaPrice;
+
   container.innerHTML = columns
     .map((item) => {
       if (item === 'reksadana') {
         const [leftSec, rightSec] = state.reksadanaLinked;
         const leftObj = state.sectors[leftSec];
         const rightObj = state.sectors[rightSec];
+        const leftPrice = getEffectivePrice(leftSec);
+        const rightPrice = getEffectivePrice(rightSec);
+        const isRksSpotlight = economyOverride?.activeSector === 'reksadana';
+
+        if (compact) {
+          return `
+            <div class="sector-column reksadana-column is-compact-card ${isRksSpotlight ? 'is-econ-spotlight' : ''}">
+              <div class="sector-header" style="background:#374151;">
+                <span class="sector-header-title">
+                  ${getSectorIconImg('reksadana', 18, 'sector-header-icon')}
+                  <span>Reksadana</span>
+                </span>
+                <span class="sector-header-price">${effectiveReksadana}</span>
+              </div>
+              <div class="compact-reksadana-strip">
+                <span>← ${esc(leftObj.shortName)} ${leftPrice} · ${esc(rightObj.shortName)} ${rightPrice} →</span>
+                <strong>⌊(${leftPrice}+${rightPrice})/2⌋</strong>
+              </div>
+            </div>
+          `;
+        }
+
         return `
-          <div class="sector-column reksadana-column">
+          <div class="sector-column reksadana-column ${isRksSpotlight ? 'is-econ-spotlight' : ''}">
             <div class="sector-header" style="background:#374151;">
               <span class="sector-header-title">
-                ${getSectorIconImg('reksadana', 22, 'sector-header-icon')}
+                ${getSectorIconImg('reksadana', 20, 'sector-header-icon')}
                 <span>Reksadana</span>
               </span>
-              <span class="sector-header-price">${state.reksadanaPrice}</span>
+              <span class="sector-header-price">
+                ${effectiveReksadana}
+                ${
+                  isRksSpotlight
+                    ? `<span class="price-delta-chip is-up">UPDATE</span>`
+                    : ''
+                }
+              </span>
             </div>
             <div class="reksadana-body">
-              <div style="font-size:0.74rem; font-weight:700; text-transform:uppercase; letter-spacing:0.08em; color:var(--ink-muted);">
+              <div style="font-size:0.7rem; font-weight:700; text-transform:uppercase; letter-spacing:0.08em; color:var(--ink-muted);">
                 Posisi Tengah
               </div>
-              <div class="reksadana-big-price">${state.reksadanaPrice}</div>
+              <div class="reksadana-big-price">${effectiveReksadana}</div>
               <div class="reksadana-links">
-                <span class="share-chip" style="background:${esc(leftObj.color)}">← ${esc(leftObj.shortName)} (${leftObj.price})</span>
-                <span class="share-chip" style="background:${esc(rightObj.color)}">${esc(rightObj.shortName)} (${rightObj.price}) →</span>
+                <span class="share-chip" style="background:${esc(leftObj.color)}">← ${esc(leftObj.shortName)} (${leftPrice})</span>
+                <span class="share-chip" style="background:${esc(rightObj.color)}">${esc(rightObj.shortName)} (${rightPrice}) →</span>
               </div>
               <div class="reksadana-formula">
-                ⌊(${leftObj.price} + ${rightObj.price}) / 2⌋ = <strong>${state.reksadanaPrice}</strong>
+                ⌊(${leftPrice} + ${rightPrice}) / 2⌋ = <strong>${effectiveReksadana}</strong>
               </div>
             </div>
           </div>
@@ -133,43 +195,106 @@ export function renderPriceBoard(container, state) {
       }
 
       const sec = state.sectors[item];
+      const effPrice = getEffectivePrice(item);
+      const effTrackIdx = getEffectiveTrackIdx(item);
+      const econSlot = econSlotsBySector[item];
+      const stepAffected = affectedMap.get(item);
+      const isStepSpotlight =
+        economyOverride &&
+        (economyOverride.activeSector === item || Boolean(stepAffected));
+
+      const fx = getRecentSectorVisualState(item);
+      const stepDelta = stepAffected ? stepAffected.priceAfter - stepAffected.priceBefore : 0;
+      const shownDelta = economyOverride ? stepDelta : fx.priceDelta;
+
+      let colFxClass = '';
+      if (economyOverride) {
+        if (stepAffected?.triggeredCrash) {
+          colFxClass = 'fx-crash-shake is-econ-spotlight';
+        } else if (stepAffected?.triggeredSplit) {
+          colFxClass = 'fx-split-glow is-econ-spotlight';
+        } else if (isStepSpotlight) {
+          colFxClass =
+            stepDelta > 0
+              ? 'is-price-up is-econ-spotlight'
+              : stepDelta < 0
+              ? 'is-price-down is-econ-spotlight'
+              : 'is-econ-spotlight';
+        }
+      } else {
+        colFxClass =
+          fx.eventFx === 'crash'
+            ? 'fx-crash-shake'
+            : fx.eventFx === 'split'
+            ? 'fx-split-glow'
+            : fx.priceDelta > 0
+            ? 'is-price-up'
+            : fx.priceDelta < 0
+            ? 'is-price-down'
+            : '';
+      }
+
+      const stepBadgeHtml = stepAffected?.triggeredCrash
+        ? `<span class="price-delta-chip is-down">CRASH!</span>`
+        : stepAffected?.triggeredSplit
+        ? `<span class="price-delta-chip is-up">SPLIT ×2</span>`
+        : shownDelta !== 0
+        ? `<span class="price-delta-chip ${shownDelta > 0 ? 'is-up' : 'is-down'}">${shownDelta > 0 ? `+${shownDelta}` : shownDelta}</span>`
+        : isStepSpotlight
+        ? `<span class="price-delta-chip is-neutral">AKTIF</span>`
+        : '';
+
+      if (compact) {
+        const nearCrash = effTrackIdx === 0;
+        const nearSplit = effTrackIdx === sec.track.length - 1;
+        return `
+          <div class="sector-column is-compact-card ${colFxClass}" data-sector="${esc(item)}">
+            <div class="sector-header" style="background:${esc(sec.color)};">
+              <span class="sector-header-title">
+                ${getSectorIconImg(item, 18, 'sector-header-icon')}
+                <span>${esc(sec.name)}</span>
+              </span>
+              <span class="sector-header-price">
+                ${effPrice}
+                ${stepBadgeHtml}
+              </span>
+            </div>
+            <div class="compact-track-bar" title="Batas bawah Crash ← Tangga harga ${esc(sec.name)} → Batas atas Split ×2">
+              <span class="compact-edge is-crash ${nearCrash ? 'is-warn' : ''}" title="Jatuh di bawah ${sec.track[0]} = Crash">▼</span>
+              ${sec.track
+                .map((price, idx) => {
+                  const isCurr = idx === effTrackIdx;
+                  const isStart = idx === sec.startIndex;
+                  return `<span class="compact-dot ${isCurr ? 'is-current' : ''} ${isStart ? 'is-start' : ''}">${price}</span>`;
+                })
+                .join('')}
+              <span class="compact-edge is-split ${nearSplit ? 'is-warn' : ''}" title="Naik di atas ${sec.track[sec.track.length - 1]} = Split ×2">▲</span>
+            </div>
+          </div>
+        `;
+      }
+
       const reversedTrack = [...sec.track]
         .map((price, idx) => ({ price, idx }))
         .reverse();
-      const econSlot = econSlotsBySector[item];
-      const fx = getRecentSectorVisualState(item);
-      const colFxClass =
-        fx.eventFx === 'crash'
-          ? 'fx-crash-shake'
-          : fx.eventFx === 'split'
-          ? 'fx-split-glow'
-          : fx.priceDelta > 0
-          ? 'is-price-up'
-          : fx.priceDelta < 0
-          ? 'is-price-down'
-          : '';
 
       return `
         <div class="sector-column ${colFxClass}" data-sector="${esc(item)}">
           <div class="sector-header" style="background:${esc(sec.color)};">
             <span class="sector-header-title">
-              ${getSectorIconImg(item, 22, 'sector-header-icon')}
+              ${getSectorIconImg(item, 20, 'sector-header-icon')}
               <span>${esc(sec.name)}</span>
             </span>
             <span class="sector-header-price">
-              ${sec.price}
-              ${
-                fx.priceDelta !== 0
-                  ? `<span class="price-delta-chip ${fx.priceDelta > 0 ? 'is-up' : 'is-down'}">${fx.priceDelta > 0 ? `+${fx.priceDelta}` : fx.priceDelta}</span>`
-                  : ''
-              }
+              ${effPrice}
+              ${stepBadgeHtml}
             </span>
           </div>
           <div class="price-ladder">
             <div class="ladder-boundary ladder-split">▲ SPLIT (×2)</div>
             ${reversedTrack
               .map(({ price, idx }) => {
-                const isCurrent = idx === sec.trackIndex;
+                const isCurrent = idx === effTrackIdx;
                 const isStart = idx === sec.startIndex;
                 return `
                   <div class="ladder-step ${isCurrent ? 'is-current' : ''} ${isStart ? 'is-start' : ''}">
@@ -184,7 +309,16 @@ export function renderPriceBoard(container, state) {
             <div class="ladder-boundary ladder-crash">▼ CRASH (TARIK)</div>
           </div>
           ${
-            econSlot
+            stepAffected
+              ? `
+              <div class="sector-econ-preview is-active-step">
+                <strong>${esc(economyOverride.cardTitle)}</strong>
+                <span style="float:right; font-family:var(--font-mono); font-weight:700;">
+                  ${stepAffected.priceBefore}→${stepAffected.priceAfter}
+                </span>
+              </div>
+            `
+              : econSlot && (!economyOverride || economyOverride.isComplete)
               ? `
               <div class="sector-econ-preview">
                 <strong>${esc(econSlot.finalCard.title)}</strong>

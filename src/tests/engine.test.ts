@@ -826,4 +826,78 @@ describe('Reksadana Fase Jual Restriction & Auto-Liquidation', () => {
   });
 });
 
+describe('Sequential Economy Step Trace & Personal Impact Indicators', () => {
+  it('records ordered steps (Priority -> Regular -> Post-effect -> Reksadana) with exact board snapshots and personal coin/share diffs', () => {
+    const { state } = makeStarted3PlayerGame(44);
+    const [r1, r2] = state.turnOrder.map((id) => state.players.find((p) => p.id === id)!);
+    r1.shares.keuangan = 2; // akan terkena Buyback (+12 koin, 2 -> 0 lbr)
+    r1.shares.konsumer = 2; // akan terkena Dividen (+2 koin)
+    r1.shares.tambang = 1; // akan terkena Stock Split x2 (1 -> 2 lbr)
+    r2.shares.agrikultur = 2; // akan terkena Extra Fee (-2 koin)
+    const r1CoinsBefore = r1.coins;
+    const r2CoinsBefore = r2.coins;
 
+    // Tambang sudah di harga puncak (index terakhir = 9) sehingga Naik memicu Stock Split x2
+    state.sectorTrackIndices.tambang = SECTOR_CONFIGS.tambang.track.length - 1;
+
+    setUpSellToEconomy(
+      state,
+      ['keuangan', 'konsumer', 'agrikultur', 'tambang'],
+      [
+        findEconomyCard('buyback'), // Prioritas Ungu #1: Keuangan 5->6, jual paksa 2*6=+12 koin
+        findEconomyCard('dividen'), // Reguler #3: Konsumer +1 koin/saham -> r1 +2 koin
+        findEconomyCard('extra_fee'), // Prioritas Ungu #2: Agrikultur 1 koin/saham -> r2 -2 koin
+        findEconomyCard('naik'), // Reguler #4: Tambang 9 +1 -> Stock Split x2 (r1: 1->2 lbr, harga -> 5)
+      ]
+    );
+
+    const summary = state.lastEconomySummary!;
+    assert.ok(summary.steps && summary.steps.length >= 4);
+    assert.ok(summary.initialSectorPrices);
+    assert.equal(summary.initialSectorPrices.keuangan, 5);
+    assert.equal(summary.initialSectorPrices.tambang, 9);
+
+    // Urutan langkah wajib: Buyback (Ungu) -> Extra Fee (Ungu) -> Dividen (Biru) -> Naik/Split (Hijau)
+    assert.equal(summary.steps[0].cardTitle, 'Buyback');
+    assert.equal(summary.steps[0].slotIndex, 0);
+    assert.equal(summary.steps[0].sectorPricesAfter.keuangan, 6);
+    assert.equal(summary.steps[0].sectorPricesAfter.tambang, 9, 'Tambang belum berubah di langkah 1');
+
+    assert.equal(summary.steps[1].cardTitle, 'Extra Fee');
+    assert.equal(summary.steps[1].slotIndex, 2);
+
+    assert.equal(summary.steps[2].cardTitle, 'Dividen');
+    assert.equal(summary.steps[2].slotIndex, 1);
+
+    assert.equal(summary.steps[3].cardTitle, 'Naik');
+    assert.equal(summary.steps[3].slotIndex, 3);
+    assert.equal(summary.steps[3].triggeredSplit, true);
+    assert.equal(summary.steps[3].sectorPricesAfter.tambang, 5, 'Tambang reset ke 5 pasca Stock Split');
+
+    // Urutan slot executionOrder terekam pada slots (Ungu #1 & #2 sebelum Reguler #3 & #4)
+    assert.equal(summary.slots[0].executionOrder, 1);
+    assert.equal(summary.slots[2].executionOrder, 2);
+    assert.equal(summary.slots[1].executionOrder, 3);
+    assert.equal(summary.slots[3].executionOrder, 4);
+
+    // Dampak personal r1 & r2 cocok persis dengan perubahan koin & saham aktual
+    const p1Impact = summary.personalImpacts![r1.id];
+    const p2Impact = summary.personalImpacts![r2.id];
+    assert.equal(p1Impact.totalCoinDelta, r1.coins - r1CoinsBefore);
+    assert.equal(p1Impact.totalCoinDelta, 14, 'r1: +12 Buyback + 2 Dividen = +14 koin');
+    assert.equal(p2Impact.totalCoinDelta, r2.coins - r2CoinsBefore);
+    assert.equal(p2Impact.totalCoinDelta, -2, 'r2: -2 Extra Fee');
+
+    const r1KeuChange = p1Impact.shareChanges.find((c) => c.asset === 'keuangan');
+    assert.ok(r1KeuChange);
+    assert.equal(r1KeuChange.before, 2);
+    assert.equal(r1KeuChange.after, 0);
+    assert.equal(r1KeuChange.delta, -2);
+
+    const r1TmbChange = p1Impact.shareChanges.find((c) => c.asset === 'tambang');
+    assert.ok(r1TmbChange);
+    assert.equal(r1TmbChange.before, 1);
+    assert.equal(r1TmbChange.after, 2);
+    assert.equal(r1TmbChange.delta, 1);
+  });
+});

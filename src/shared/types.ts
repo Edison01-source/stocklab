@@ -126,6 +126,8 @@ export interface EconomySlotResult {
   priceAfter: number;
   triggeredCrash: boolean;
   triggeredSplit: boolean;
+  /** Urutan eksekusi kartu pada langkah ekonomi (1..4) agar pemain paham kenapa Kartu Ungu berjalan lebih dulu. */
+  executionOrder?: number;
 }
 
 export interface EconomyEventItem {
@@ -136,6 +138,76 @@ export interface EconomyEventItem {
   detail: string;
 }
 
+export interface EconomyPlayerImpact {
+  playerId: string;
+  playerName: string;
+  coinDelta: number;
+  shareDelta: number;
+  asset?: AssetId;
+  sharesBefore?: number;
+  sharesAfter?: number;
+  debtDelta: number;
+  summaryText: string;
+  tone: 'good' | 'bad' | 'warn' | 'info';
+}
+
+export interface EconomyStepSectorChange {
+  sector: SectorId;
+  priceBefore: number;
+  priceAfter: number;
+  deltaSteps: number;
+  triggeredCrash?: boolean;
+  triggeredSplit?: boolean;
+}
+
+export interface EconomyExecutionStep {
+  stepNumber: number;
+  slotIndex: number | null;
+  sector: SectorId | 'reksadana' | null;
+  cardTitle: string;
+  cardColor: EconomyCardColor | 'reksadana';
+  phaseTag: string;
+  headline: string;
+  detail: string;
+  category: EconomyEventItem['category'];
+  triggeredCrash: boolean;
+  triggeredSplit: boolean;
+  sectorPricesAfter: Record<SectorId, number>;
+  sectorTrackIndicesAfter: Record<SectorId, number>;
+  reksadanaAfter: number;
+  affectedSectors: EconomyStepSectorChange[];
+  playerImpacts: EconomyPlayerImpact[];
+}
+
+export interface EconomyPersonalImpactItem {
+  stepNumber: number;
+  cardTitle: string;
+  sector?: SectorId | 'reksadana' | null;
+  coinDelta: number;
+  shareDelta: number;
+  asset?: AssetId;
+  sharesBefore?: number;
+  sharesAfter?: number;
+  debtDelta: number;
+  summaryText: string;
+  tone: 'good' | 'bad' | 'warn' | 'info';
+}
+
+export interface EconomyPersonalSummary {
+  playerId: string;
+  playerName: string;
+  totalCoinDelta: number;
+  totalDebtDelta: number;
+  shareChanges: Array<{
+    asset: AssetId;
+    before: number;
+    after: number;
+    delta: number;
+    reasons: string[];
+  }>;
+  items: EconomyPersonalImpactItem[];
+}
+
 export interface EconomySummary {
   week: number;
   slots: EconomySlotResult[];
@@ -143,6 +215,10 @@ export interface EconomySummary {
   reksadanaBefore: number;
   reksadanaAfter: number;
   readyPlayerIds: string[];
+  initialSectorPrices?: Record<SectorId, number>;
+  initialSectorTrackIndices?: Record<SectorId, number>;
+  steps?: EconomyExecutionStep[];
+  personalImpacts?: Record<string, EconomyPersonalSummary>;
 }
 
 export interface GameLogEntry {

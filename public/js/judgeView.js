@@ -1,14 +1,14 @@
 import {
+  bindEconomyPlaybackControls,
+  renderEconomySequentialBodyHtml,
+} from './actions.js';
+import {
   ACTION_CARD_ART_URLS,
   COIN_ICON_URL,
-  CRASH_ICON_URL,
-  ECONOMY_CARD_ART_URLS,
   SOUND_OFF_URL,
   SOUND_ON_URL,
-  SPLIT_ICON_URL,
   TROPHY_ICON_URL,
   getSectorIconImg,
-  shouldAnimateEconomyFlip,
 } from './fx.js';
 import { isSoundMuted } from './sfx.js';
 import { getLiveTimerValues, renderTimerPillHtml } from './timerUi.js';
@@ -322,21 +322,23 @@ export function renderJudgeAuditPanel(container, state, projectorShield) {
 
 function renderReadOnlyMarketCards(state, metadata) {
   const actionsMeta = metadata?.actions ?? {};
+  const count = state.marketCards.length;
+  const cols = count >= 9 ? 5 : count >= 7 ? 4 : 3;
   return `
-    <div class="market-cards-grid">
+    <div class="market-cards-grid cols-${cols}" data-cols="${cols}">
       ${state.marketCards
         .map((card) => {
           const actionInfo = actionsMeta[card.action] ?? { title: card.action, shortDesc: '' };
           const price = getAssetPrice(state, card.sector);
           const artUrl = ACTION_CARD_ART_URLS[card.action];
           return `
-            <div class="market-card" style="cursor:default;">
+            <div class="market-card is-tabletop" style="cursor:default;">
               <div class="market-card-band" style="background:${ASSET_COLORS[card.sector]}">
-                <span style="display:inline-flex; align-items:center; gap:5px;">
-                  ${getSectorIconImg(card.sector, 18, 'sector-header-icon')}
-                  <span>${esc(ASSET_NAMES[card.sector])}</span>
+                <span style="display:inline-flex; align-items:center; gap:4px; min-width:0;">
+                  ${getSectorIconImg(card.sector, 15, 'sector-header-icon')}
+                  <span class="market-card-sector-name">${esc(ASSET_NAMES[card.sector])}</span>
                 </span>
-                <span style="font-family:var(--font-mono);">Rp ${price}</span>
+                <span class="market-card-price">Rp ${price}</span>
               </div>
               ${
                 artUrl
@@ -582,111 +584,43 @@ export function renderBroadcastStage(container, state, metadata, options, handle
       : `${isRoomHost ? 'Host/Juri' : 'Juri'}: Lanjut ke Minggu ${state.week + 1}`;
 
     container.innerHTML = `
-      <div class="surface-card stage-card">
-        <div class="stage-header">
+      <div class="surface-card stage-card eco-stage-card">
+        <div class="stage-header" style="margin-bottom:10px;">
           <div>
-            <h2>Hasil Fase Ekonomi · Minggu ${summary.week}</h2>
-            <p class="muted-text">Reksadana: ${summary.reksadanaBefore} → ${summary.reksadanaAfter}</p>
+            <h2>Fase 4 · Kartu Ekonomi Minggu ${summary.week}</h2>
+            <p class="muted-text" style="font-size:0.82rem;">Kartu dijalankan satu per satu · Reksadana: ${summary.reksadanaBefore} → ${summary.reksadanaAfter}</p>
           </div>
-          <span class="tag tag-purple">Kartu Ekonomi Terbuka</span>
+          <span class="tag tag-purple">Kartu Ekonomi Berurutan</span>
         </div>
 
         <div class="econ-lock-banner ${econLocked ? '' : 'hidden'}" data-econ-read-lock-banner="1">
           ⏳ Waktu membaca efek kartu ekonomi: tombol Lanjut terbuka dalam <strong><span data-econ-lock-sec="1">${liveTimer.readLockSec}</span> detik</strong> (otomatis lanjut saat countdown selesai).
         </div>
 
-        <div class="economy-cards-grid">
-          ${summary.slots
-            .map((slot) => {
-              const card = slot.finalCard;
-              const artUrl = ECONOMY_CARD_ART_URLS[card.color];
-              const animateFlip = shouldAnimateEconomyFlip(state);
-              const eventCardCls = slot.triggeredCrash
-                ? 'fx-crash-card'
-                : slot.triggeredSplit
-                ? 'fx-split-card'
-                : '';
-              return `
-                <div class="eco-flip-card ${animateFlip ? 'is-unflipped' : 'is-flipped'}">
-                  <div class="eco-flip-inner">
-                    <div class="eco-flip-back">
-                      <span class="eco-flip-back-label">${esc(ASSET_NAMES[slot.sector])}</span>
-                    </div>
-                    <div class="eco-flip-front eco-card eco-${esc(card.color)} ${eventCardCls}">
-                      <div class="eco-card-head">
-                        <span style="display:inline-flex; align-items:center; gap:5px;">
-                          ${getSectorIconImg(slot.sector, 17, 'sector-header-icon')}
-                          <span>${esc(ASSET_NAMES[slot.sector])}</span>
-                        </span>
-                        <span>${esc(ECO_COLOR_LABELS[card.color])}</span>
-                      </div>
-                      ${
-                        artUrl
-                          ? `
-                          <div class="eco-card-art">
-                            <img src="${artUrl}" alt="${esc(card.title)}" loading="eager" />
-                          </div>
-                        `
-                          : ''
-                      }
-                      <div class="eco-card-body">
-                        <div class="eco-card-title">${esc(card.title)}</div>
-                        <div class="eco-card-effect">${esc(card.shortEffect)}</div>
-                        <div class="eco-card-desc">${esc(card.description)}</div>
-                        <div class="eco-price-delta">
-                          Harga: ${slot.priceBefore} → ${slot.priceAfter}
-                          ${
-                            slot.triggeredCrash
-                              ? `<span class="tag tag-red" style="gap:4px;"><img src="${CRASH_ICON_URL}" alt="" width="14" height="14" /> CRASH!</span>`
-                              : ''
-                          }
-                          ${
-                            slot.triggeredSplit
-                              ? `<span class="tag tag-emerald" style="gap:4px;"><img src="${SPLIT_ICON_URL}" alt="" width="14" height="14" /> SPLIT ×2!</span>`
-                              : ''
-                          }
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              `;
-            })
-            .join('')}
-        </div>
-
-        <h3 style="font-size:0.96rem; margin-bottom:8px;">Urutan Efek yang Dijalankan:</h3>
-        <div class="eco-events-list">
-          ${summary.events
-            .map(
-              (ev) => `
-              <div class="eco-event-item cat-${esc(ev.category)}">
-                <strong>${esc(ev.title)}:</strong> ${esc(ev.detail)}
-              </div>
-            `
-            )
-            .join('')}
-        </div>
+        ${renderEconomySequentialBodyHtml(state, { viewerPlayerId: null })}
 
         ${
           state.isJudgeView && handlers.onAdvanceEconomy
             ? `
-            <button
-              id="btn-stage-judge-advance"
-              class="btn btn-primary"
-              type="button"
-              data-econ-lock-btn="1"
-              data-ready-label="${esc(stageBtnLabel)}"
-              data-force-disabled="false"
-              ${econLocked ? 'disabled' : ''}
-            >
-              ${econLocked ? `Baca Efek Kartu (${liveTimer.readLockSec} dtk)` : esc(stageBtnLabel)}
-            </button>
+            <div style="margin-top:12px;">
+              <button
+                id="btn-stage-judge-advance"
+                class="btn btn-primary"
+                type="button"
+                data-econ-lock-btn="1"
+                data-ready-label="${esc(stageBtnLabel)}"
+                data-force-disabled="false"
+                ${econLocked ? 'disabled' : ''}
+              >
+                ${econLocked ? `Simak Efek Kartu (${liveTimer.readLockSec} dtk)` : esc(stageBtnLabel)}
+              </button>
+            </div>
           `
             : ''
         }
       </div>
     `;
+    bindEconomyPlaybackControls(container, handlers);
     container
       .querySelector('#btn-stage-judge-advance')
       ?.addEventListener('click', handlers.onAdvanceEconomy);

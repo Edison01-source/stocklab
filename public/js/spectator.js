@@ -6,6 +6,14 @@ import {
   renderJudgeAuditPanel,
 } from './judgeView.js';
 import {
+  getEconomyBoardOverride,
+  jumpToEconomyStep,
+  skipEconomyPlaybackToEnd,
+  stepEconomyPlayback,
+  syncEconomyPlayback,
+  toggleEconomyPlaybackPause,
+} from './economyPlayback.js';
+import {
   markEconomyFlipRendered,
   processGameStateFx,
   triggerPendingCardFlipElements,
@@ -149,8 +157,11 @@ function connectWebSocket() {
         syncTimerSnapshot(msg.state?.timer ?? null);
         processGameStateFx(prevState, msg.state);
         currentState = msg.state;
+        syncEconomyPlayback(() => currentState, renderAll);
         renderAll();
-        triggerPendingCardFlipElements(els.stage);
+        if (!(msg.state?.lastEconomySummary?.steps?.length > 0)) {
+          triggerPendingCardFlipElements(els.stage);
+        }
         markEconomyFlipRendered(msg.state);
         break;
       }
@@ -359,7 +370,16 @@ function renderAll() {
     }
   );
 
-  renderPriceBoard(els.priceBoard, currentState);
+  const isOneScreenPhase =
+    currentState.phase === 'bidding' || currentState.phase === 'action';
+  const economyOverride =
+    currentState.phase === 'economy' ? getEconomyBoardOverride(currentState) : null;
+  els.liveView.classList.toggle('is-tabletop-compact', isOneScreenPhase);
+
+  renderPriceBoard(els.priceBoard, currentState, {
+    compact: isOneScreenPhase,
+    economyOverride,
+  });
   renderJudgeAuditPanel(els.judgePanel, currentState, specState.projectorShield);
   renderBroadcastStage(
     els.stage,
@@ -367,6 +387,10 @@ function renderAll() {
     metadata,
     { projectorShield: specState.projectorShield, isRoomHost: false },
     {
+      onEcoTogglePlay: () => toggleEconomyPlaybackPause(() => currentState, renderAll),
+      onEcoStep: (delta) => stepEconomyPlayback(delta, () => currentState, renderAll),
+      onEcoJump: (idx) => jumpToEconomyStep(idx, () => currentState, renderAll),
+      onEcoSkip: () => skipEconomyPlaybackToEnd(() => currentState, renderAll),
       onAdvanceEconomy: () => sendWs('judge_advance_economy'),
       onLeaveRoom: () => sendWs('stop_watching'),
     }

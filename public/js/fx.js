@@ -179,8 +179,16 @@ export function processGameStateFx(prevState, nextState) {
   if (!nextState) return;
   const now = Date.now();
 
+  const enteringSequentialEconomy =
+    nextState.phase === 'economy' &&
+    prevState?.phase !== 'economy' &&
+    Array.isArray(nextState.lastEconomySummary?.steps) &&
+    nextState.lastEconomySummary.steps.length > 0;
+
   // 1. Deteksi perubahan koin pemain sendiri -> Floating Coin Delta + SFX
+  //    (Untuk Fase Ekonomi dengan steps berurutan, floating coin dipicu tepat di kartu penyebabnya oleh economyPlayback.js)
   if (
+    !enteringSequentialEconomy &&
     prevState &&
     prevState.roomCode === nextState.roomCode &&
     prevState.me &&
@@ -216,7 +224,9 @@ export function processGameStateFx(prevState, nextState) {
       const newP = nextState.sectors[sec]?.price;
       if (typeof oldP === 'number' && typeof newP === 'number' && newP !== oldP) {
         const delta = newP - oldP;
-        fxMemory.recentPriceDeltas[sec] = { delta, expiresAt: now + 2200 };
+        if (!enteringSequentialEconomy) {
+          fxMemory.recentPriceDeltas[sec] = { delta, expiresAt: now + 2200 };
+        }
         if (delta > 0) anyPriceUp = true;
         if (delta < 0) anyPriceDown = true;
       }
@@ -236,10 +246,13 @@ export function processGameStateFx(prevState, nextState) {
     }
   }
 
-  // 4. Deteksi masuk Fase Ekonomi -> 3D Flip + Efek Stock Crash & Stock Split!
+  // 4. Deteksi masuk Fase Ekonomi (fallback bulk FX hanya jika steps tidak tersedia)
   if (nextState.phase === 'economy' && nextState.lastEconomySummary) {
+    const hasSteps =
+      Array.isArray(nextState.lastEconomySummary.steps) &&
+      nextState.lastEconomySummary.steps.length > 0;
     const econKey = `${nextState.roomCode}_w${nextState.lastEconomySummary.week}`;
-    if (fxMemory.lastFlippedEconomyKey !== econKey) {
+    if (!hasSteps && fxMemory.lastFlippedEconomyKey !== econKey) {
       fxMemory.lastFlippedEconomyKey = econKey;
       fxMemory.pendingEconomyFlipKey = econKey;
 

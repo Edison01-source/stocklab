@@ -834,7 +834,12 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
         assert.ok(text.includes('<svg'), `Expected <svg> markup for ${iconPath}`);
       }
 
-      for (const scriptPath of ['/js/fx.js', '/js/sfx.js', '/js/tournamentDashboard.js']) {
+      for (const scriptPath of [
+        '/js/fx.js',
+        '/js/sfx.js',
+        '/js/economyPlayback.js',
+        '/js/tournamentDashboard.js',
+      ]) {
         const res = await fetch(`${baseUrl}${scriptPath}`);
         assert.equal(res.status, 200, `Expected HTTP 200 for ${scriptPath}`);
         assert.match(res.headers.get('content-type') ?? '', /application\/javascript/);
