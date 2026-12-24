@@ -188,7 +188,10 @@ export function createStocklabServer(
 
     const tDetailMatch = pathname.match(/^\/api\/tournaments\/([A-Za-z0-9]+)$/);
     if (tDetailMatch && method === 'GET') {
-      const tournament = tournamentManager.getTournament(tDetailMatch[1]);
+      const includeJudgeData = requireJudgeAuth(req);
+      const tournament = tournamentManager.getTournament(tDetailMatch[1], {
+        includeJudgeData,
+      });
       if (!tournament) {
         sendJson(res, 404, { error: 'Turnamen tidak ditemukan.' });
         return;

@@ -1,4 +1,8 @@
 import { renderRulesModal } from './lobby.js';
+import {
+  renderFullTableDashboardHtml,
+  updateLiveTimerElements,
+} from './tournamentDashboard.js';
 import { PHASE_LABELS, copyToClipboard, esc, showToast } from './utils.js';
 
 const SAMPLE_NAMES = [
@@ -11,6 +15,10 @@ const SAMPLE_NAMES = [
 let metadata = null;
 let networkInfo = null;
 let pollHandle = null;
+let timerTickHandle = null;
+let ws = null;
+let wsReconnectTimer = null;
+let highlightClearTimer = null;
 
 const state = {
   judgeKey: '',
@@ -20,6 +28,16 @@ const state = {
   activeTournament: null,
   activeRulesTab: 'flow',
   manualModalTableId: null,
+  viewMode: 'dashboard', // 'dashboard' | 'bracket'
+  selectedRoundIndex: null,
+  tableStatusFilter: 'all', // 'all' | 'playing' | 'lobby' | 'finished'
+  searchQuery: '',
+  projectorMode: false,
+  wsStatus: 'sync', // 'live' | 'sync'
+  lastLiveUpdateAt: 0,
+  highlightedTableId: null,
+  leaderboardPrevMap: new Map(), // key -> { rank, value }
+  leaderboardDeltasMap: new Map(), // key -> { rankDelta, valDelta, expiresAt }
 };
 
 const els = {
@@ -153,13 +171,182 @@ async function apiRequest(url, options = {}) {
   return data;
 }
 
+function formatClockTime(ts) {
+  if (!ts) return '—';
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+}
+
+function recordLeaderboardDeltas(prevT, nextT) {
+  if (!nextT) return;
+  const now = Date.now();
+
+  if (!prevT || prevT.code !== nextT.code) {
+    state.leaderboardPrevMap.clear();
+    state.leaderboardDeltasMap.clear();
+  }
+
+  for (const round of nextT.rounds ?? []) {
+    for (const row of round.liveLeaderboard ?? []) {
+      const key = `${round.roundIndex}:${row.tableId}:${row.playerName.toLowerCase()}`;
+      const val =
+        row.metricMode === 'public_portfolio'
+          ? row.portfolioValue
+          : row.metricMode === 'pending'
+          ? null
+          : row.score;
+
+      const prev = state.leaderboardPrevMap.get(key);
+      if (prev && val !== null && prev.val !== null) {
+        const rankDelta = prev.rank - row.overallRank; // positif = naik peringkat
+        const valDelta = val - prev.val;
+        if (rankDelta !== 0 || valDelta !== 0) {
+          state.leaderboardDeltasMap.set(key, {
+            rankDelta,
+            valDelta,
+            expiresAt: now + 3200,
+          });
+        }
+      }
+      if (val !== null) {
+        state.leaderboardPrevMap.set(key, { rank: row.overallRank, val });
+      }
+    }
+  }
+}
+
+function applyIncomingTournament(nextTournament, fromWs = false) {
+  if (!nextTournament) return;
+  const prevTournament = state.activeTournament;
+  const switchingTournament = !prevTournament || prevTournament.code !== nextTournament.code;
+  const roundAdvanced =
+    prevTournament &&
+    prevTournament.code === nextTournament.code &&
+    prevTournament.currentRoundIndex !== nextTournament.currentRoundIndex;
+
+  recordLeaderboardDeltas(prevTournament, nextTournament);
+
+  state.activeCode = nextTournament.code;
+  state.activeTournament = nextTournament;
+  state.lastLiveUpdateAt = Date.now();
+  if (fromWs) {
+    state.wsStatus = 'live';
+  }
+
+  if (
+    switchingTournament ||
+    roundAdvanced ||
+    state.selectedRoundIndex === null ||
+    state.selectedRoundIndex >= nextTournament.rounds.length
+  ) {
+    state.selectedRoundIndex = nextTournament.currentRoundIndex;
+  }
+
+  renderAll();
+}
+
+function sendWs(type, payload = {}) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type, payload }));
+  }
+}
+
+function syncTournamentWatch() {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  if (state.activeCode) {
+    sendWs('watch_tournament', {
+      tournamentCode: state.activeCode,
+      judgeKey: state.isJudgeVerified ? state.judgeKey : '',
+    });
+  } else {
+    sendWs('unwatch_tournament');
+  }
+}
+
+function connectTournamentWs() {
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+    return;
+  }
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const url = `${proto}//${window.location.host}/ws`;
+
+  try {
+    ws = new WebSocket(url);
+  } catch {
+    state.wsStatus = 'sync';
+    return;
+  }
+
+  ws.addEventListener('open', () => {
+    state.wsStatus = 'live';
+    if (wsReconnectTimer) {
+      clearTimeout(wsReconnectTimer);
+      wsReconnectTimer = null;
+    }
+    syncTournamentWatch();
+    if (state.activeTournament) {
+      renderAll();
+    }
+  });
+
+  ws.addEventListener('message', (ev) => {
+    let msg;
+    try {
+      msg = JSON.parse(String(ev.data));
+    } catch {
+      return;
+    }
+
+    if (msg.type === 'tournament_watched') {
+      state.wsStatus = 'live';
+    } else if (msg.type === 'tournament_update' && msg.tournament) {
+      if (!state.activeCode || msg.tournament.code === state.activeCode) {
+        applyIncomingTournament(msg.tournament, true);
+      }
+    } else if (msg.type === 'tournament_deleted') {
+      if (state.activeCode === msg.tournamentCode) {
+        showToast('Turnamen telah dihapus oleh Panitia.', 'info');
+        state.activeCode = null;
+        state.activeTournament = null;
+        renderAll();
+        fetchTournamentsList();
+      }
+    } else if (msg.type === 'error' && msg.message) {
+      showToast(String(msg.message), 'error');
+    }
+  });
+
+  ws.addEventListener('close', () => {
+    state.wsStatus = 'sync';
+    ws = null;
+    if (state.activeTournament) {
+      renderAll();
+    }
+    if (!wsReconnectTimer) {
+      wsReconnectTimer = window.setTimeout(() => {
+        wsReconnectTimer = null;
+        connectTournamentWs();
+      }, 1800);
+    }
+  });
+
+  ws.addEventListener('error', () => {
+    state.wsStatus = 'sync';
+  });
+}
+
 async function verifyJudgeKey(rawKey, silent = false) {
   const key = rawKey.trim().toUpperCase();
   if (!key) {
     state.judgeKey = '';
     state.isJudgeVerified = false;
     renderRoleStatus();
-    renderAll();
+    syncTournamentWatch();
+    if (state.activeCode) {
+      await fetchActiveTournament(state.activeCode, true);
+    } else {
+      renderAll();
+    }
     return false;
   }
   try {
@@ -170,7 +357,12 @@ async function verifyJudgeKey(rawKey, silent = false) {
       state.isJudgeVerified = true;
       els.inputJudgeKey.value = key;
       renderRoleStatus();
-      renderAll();
+      syncTournamentWatch();
+      if (state.activeCode) {
+        await fetchActiveTournament(state.activeCode, true);
+      } else {
+        renderAll();
+      }
       if (!silent) {
         showToast('Akses Panitia / Juri Turnamen aktif!', 'success');
       }
@@ -179,6 +371,7 @@ async function verifyJudgeKey(rawKey, silent = false) {
     state.judgeKey = '';
     state.isJudgeVerified = false;
     renderRoleStatus();
+    syncTournamentWatch();
     renderAll();
     if (!silent) {
       showToast('Kode Akses Juri salah. Cek terminal server.', 'error');
@@ -200,7 +393,7 @@ function renderRoleStatus() {
         <span class="tag tag-gold">Kendali Penuh</span>
       </div>
       <p class="muted-text" style="font-size:0.8rem; margin-top:4px;">
-        Kamu bisa membuat bracket multi-meja, spawn semua room Stocklab serentak, mulai meja massal, isi bot testing, dan lanjutkan pemenang ke Semifinal/Final.
+        Kamu bisa membuat bracket multi-meja, spawn semua room Stocklab serentak, memantau Full Table Dashboard + Live Leaderboard (termasuk Est. Net Worth live), dan meloloskan pemenang.
       </p>
     `;
     els.btnClearJudge.classList.remove('hidden');
@@ -211,11 +404,11 @@ function renderRoleStatus() {
     els.roleBox.style.borderColor = '#a9d5c4';
     els.roleBox.innerHTML = `
       <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-        <strong>Mode Papan Bracket Publik</strong>
+        <strong>Mode Papan Dashboard &amp; Bracket Publik</strong>
         <span class="tag tag-emerald">Aman Proyektor</span>
       </div>
       <p class="muted-text" style="font-size:0.8rem; margin-top:4px;">
-        Peserta &amp; penonton bisa melihat jadwal meja, kode room, dan klasemen lolos secara live. Masukkan Kode Akses Juri untuk membuat &amp; mengelola turnamen.
+        Peserta &amp; layar proyektor bisa memantau Full Table Dashboard &amp; Live Leaderboard secara real-time tanpa membocorkan koin rahasia. Masukkan Kode Akses Juri untuk membuat &amp; mengelola turnamen.
       </p>
     `;
     els.btnClearJudge.classList.add('hidden');
@@ -238,9 +431,11 @@ async function fetchActiveTournament(code, silent = true) {
   if (!clean) return;
   try {
     const data = await apiRequest(`/api/tournaments/${encodeURIComponent(clean)}`);
-    state.activeCode = clean;
-    state.activeTournament = data.tournament;
-    renderAll();
+    const wasDifferent = state.activeCode !== clean;
+    applyIncomingTournament(data.tournament, false);
+    if (wasDifferent) {
+      syncTournamentWatch();
+    }
   } catch (err) {
     if (!silent) {
       showToast(err instanceof Error ? err.message : 'Turnamen tidak ditemukan.', 'error');
@@ -444,10 +639,9 @@ function openManualResultModal(table) {
             body: JSON.stringify({ entries }),
           }
         );
-        state.activeTournament = res.tournament;
         closeManualResultModal();
         showToast(`Hasil ${table.label} disimpan!`, 'success');
-        renderAll();
+        applyIncomingTournament(res.tournament, false);
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Gagal menyimpan hasil.', 'error');
       }
@@ -459,11 +653,53 @@ function closeManualResultModal() {
   els.manualBackdrop.classList.add('hidden');
 }
 
+function focusTableFromLeaderboard(tableId) {
+  if (!tableId) return;
+  state.highlightedTableId = tableId;
+  if (highlightClearTimer) {
+    clearTimeout(highlightClearTimer);
+  }
+  highlightClearTimer = window.setTimeout(() => {
+    state.highlightedTableId = null;
+    els.bracketMain
+      .querySelectorAll('.td-table-card.is-highlighted')
+      .forEach((el) => el.classList.remove('is-highlighted'));
+  }, 2400);
+
+  // Jika filter menyembunyikan meja tersebut, tampilkan semua agar langsung terlihat
+  const existingCard = document.getElementById(`td-table-${tableId}`);
+  if (!existingCard && state.tableStatusFilter !== 'all') {
+    state.tableStatusFilter = 'all';
+    renderAll();
+  } else {
+    els.bracketMain
+      .querySelectorAll('.td-table-card.is-highlighted')
+      .forEach((el) => el.classList.remove('is-highlighted'));
+    existingCard?.classList.add('is-highlighted');
+  }
+
+  const card = document.getElementById(`td-table-${tableId}`);
+  card?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
 function renderTournamentBracketView() {
   const t = state.activeTournament;
   if (!t) return;
 
+  // Simpan posisi fokus/kursor input pencarian agar update WS real-time tidak mengganggu mengetik
+  const activeEl = document.activeElement;
+  const preserveSearchFocus = activeEl && activeEl.id === 'input-td-search';
+  const searchSelStart = preserveSearchFocus ? activeEl.selectionStart : null;
+  const searchSelEnd = preserveSearchFocus ? activeEl.selectionEnd : null;
+
+  els.viewBracket.classList.toggle('is-projector-mode', state.projectorMode);
+
   const activeRound = t.rounds[t.currentRoundIndex] ?? t.rounds[t.rounds.length - 1];
+  const selectedRoundIdx =
+    state.selectedRoundIndex !== null && t.rounds[state.selectedRoundIndex]
+      ? state.selectedRoundIndex
+      : t.currentRoundIndex;
+
   const finishedInActive = activeRound
     ? activeRound.tables.filter((tb) => tb.status === 'finished').length
     : 0;
@@ -486,6 +722,13 @@ function renderTournamentBracketView() {
       ? '<span class="tag tag-emerald">Sedang Berlangsung</span>'
       : '<span class="tag tag-gold">Persiapan</span>';
 
+  const liveBadgeHtml = `
+    <span class="td-live-badge ${state.wsStatus === 'live' ? 'is-live' : 'is-sync'}" title="Pembaruan live otomatis via WebSocket">
+      <span class="td-live-dot"></span>
+      ${state.wsStatus === 'live' ? 'LIVE' : 'SYNC'}
+    </span>
+  `;
+
   els.topbar.innerHTML = `
     <div class="topbar-left">
       <span class="week-pill">${esc(t.code)}</span>
@@ -499,7 +742,16 @@ function renderTournamentBracketView() {
     </div>
 
     <div class="topbar-actions">
+      ${liveBadgeHtml}
       ${statusTag}
+      <button
+        id="btn-toggle-projector"
+        class="btn ${state.projectorMode ? 'btn-gold' : 'btn-ghost'} btn-sm"
+        type="button"
+        title="Tampilan layar lebar bersih untuk proyektor / TV lomba"
+      >
+        ${state.projectorMode ? 'Keluar Proyektor' : 'Mode Proyektor'}
+      </button>
       <button id="btn-export-t-csv" class="btn btn-ghost btn-sm" type="button">Export CSV</button>
       <button id="btn-export-t-json" class="btn btn-ghost btn-sm" type="button">Export JSON</button>
       <button id="btn-bracket-rules" class="btn btn-ghost btn-sm" type="button">Panduan</button>
@@ -507,12 +759,19 @@ function renderTournamentBracketView() {
     </div>
   `;
 
+  els.topbar.querySelector('#btn-toggle-projector')?.addEventListener('click', () => {
+    state.projectorMode = !state.projectorMode;
+    renderAll();
+  });
   els.topbar.querySelector('#btn-export-t-csv')?.addEventListener('click', () => exportTournamentCsv(t));
   els.topbar.querySelector('#btn-export-t-json')?.addEventListener('click', () => exportTournamentJson(t));
   els.topbar.querySelector('#btn-bracket-rules')?.addEventListener('click', openRulesModal);
   els.topbar.querySelector('#btn-back-t-home')?.addEventListener('click', () => {
     state.activeCode = null;
     state.activeTournament = null;
+    state.selectedRoundIndex = null;
+    state.projectorMode = false;
+    syncTournamentWatch();
     renderAll();
     fetchTournamentsList();
   });
@@ -562,7 +821,7 @@ function renderTournamentBracketView() {
       : '';
 
   const organizerBarHtml =
-    state.isJudgeVerified && t.status !== 'completed' && activeRound
+    state.isJudgeVerified && !state.projectorMode && t.status !== 'completed' && activeRound
       ? `
         <section class="surface-card stage-card judge-audit-card" style="margin-bottom:16px;">
           <div class="stage-header" style="margin-bottom:10px;">
@@ -606,7 +865,7 @@ function renderTournamentBracketView() {
             </div>
           </div>
           <p class="muted-text" style="font-size:0.8rem;">
-            Tips: Klik <strong>Buat Semua Room</strong> untuk membuat seluruh meja serentak, bagikan kode room ke masing-masing kelompok, lalu pantau progres live atau klik <strong>Panel Juri</strong> pada meja mana pun.
+            Tips: Klik <strong>Buat Semua Room</strong> untuk membuat seluruh meja serentak, bagikan kode room ke masing-masing kelompok, lalu pantau seluruh meja &amp; <strong>Live Leaderboard</strong> di bawah secara real-time.
             ${
               activeRound.wildcardsCount > 0
                 ? ` Babak ini meloloskan <strong>Top ${activeRound.tables[0]?.qualifiersCount ?? 1}/meja + ${activeRound.wildcardsCount} Wildcard</strong> skor tertinggi (total ${activeRound.targetAdvancers} peserta).`
@@ -619,48 +878,163 @@ function renderTournamentBracketView() {
       `
       : '';
 
-  const shareOrigin = getShareBaseOrigin();
+  const viewNavHtml = `
+    <div class="td-nav-strip">
+      <div class="td-view-tabs" role="tablist" aria-label="Mode tampilan turnamen">
+        <button
+          id="tab-view-dashboard"
+          type="button"
+          role="tab"
+          aria-selected="${state.viewMode === 'dashboard' ? 'true' : 'false'}"
+          class="td-view-tab ${state.viewMode === 'dashboard' ? 'is-active' : ''}"
+        >
+          Dashboard Meja &amp; Leaderboard Live
+        </button>
+        <button
+          id="tab-view-bracket"
+          type="button"
+          role="tab"
+          aria-selected="${state.viewMode === 'bracket' ? 'true' : 'false'}"
+          class="td-view-tab ${state.viewMode === 'bracket' ? 'is-active' : ''}"
+        >
+          Pohon Bracket Babak
+        </button>
+      </div>
 
-  const bracketHtml = `
-    <div class="bracket-board">
-      ${t.rounds
-        .map((round) => {
-          const isCurrent = round.roundIndex === t.currentRoundIndex && t.status !== 'completed';
-          const roundBadge = round.completed
-            ? '<span class="tag tag-purple">Selesai</span>'
-            : isCurrent
-            ? '<span class="tag tag-emerald">Aktif</span>'
-            : '<span class="tag">Berikutnya</span>';
-
-          const ruleSubtitle = round.isFinal
-            ? 'Menentukan Juara 1, 2, dan 3 Turnamen'
-            : round.wildcardsCount > 0
-            ? `Lolos: Top ${round.tables[0]?.qualifiersCount ?? 1}/meja + ${round.wildcardsCount} Wildcard (${round.targetAdvancers} org)`
-            : `Lolos: Top ${round.tables[0]?.qualifiersCount ?? 1} per meja (${round.targetAdvancers} org)`;
-
-          return `
-            <div class="bracket-round-col ${isCurrent ? 'is-current-round' : ''}">
-              <div class="bracket-round-head">
-                <div>
-                  <h3 style="font-size:1rem;">${esc(round.name)}</h3>
-                  <div style="font-size:0.75rem; color:var(--ink-muted);">${esc(ruleSubtitle)}</div>
-                </div>
-                ${roundBadge}
-              </div>
-
-              <div class="bracket-tables-stack">
-                ${round.tables
-                  .map((table) => renderTableCardHtml(t, round, table, shareOrigin))
-                  .join('')}
-              </div>
+      ${
+        state.viewMode === 'dashboard'
+          ? `
+            <div class="td-round-pills" aria-label="Pilih babak dashboard">
+              ${t.rounds
+                .map((r) => {
+                  const isSel = r.roundIndex === selectedRoundIdx;
+                  const isCurr = r.roundIndex === t.currentRoundIndex && t.status !== 'completed';
+                  return `
+                    <button
+                      type="button"
+                      class="btn btn-sm ${isSel ? 'btn-primary' : 'btn-ghost'} btn-td-round-tab"
+                      data-round-index="${r.roundIndex}"
+                    >
+                      ${isCurr ? '<span class="td-round-live-dot"></span>' : ''}
+                      ${esc(r.name)}${r.completed ? ' ✓' : ''}
+                    </button>
+                  `;
+                })
+                .join('')}
             </div>
-          `;
-        })
-        .join('')}
+          `
+          : ''
+      }
     </div>
   `;
 
-  els.bracketMain.innerHTML = championBannerHtml + organizerBarHtml + bracketHtml;
+  const shareOrigin = getShareBaseOrigin();
+
+  const mainContentHtml =
+    state.viewMode === 'dashboard'
+      ? renderFullTableDashboardHtml(t, {
+          selectedRoundIndex: selectedRoundIdx,
+          tableStatusFilter: state.tableStatusFilter,
+          searchQuery: state.searchQuery,
+          shareOrigin,
+          isJudgeVerified: state.isJudgeVerified,
+          judgeKey: state.judgeKey,
+          projectorMode: state.projectorMode,
+          wsStatus: state.wsStatus,
+          lastUpdateLabel: formatClockTime(state.lastLiveUpdateAt || t.updatedAt),
+          deltasMap: state.leaderboardDeltasMap,
+          highlightedTableId: state.highlightedTableId,
+        })
+      : `
+        <div class="bracket-board">
+          ${t.rounds
+            .map((round) => {
+              const isCurrent = round.roundIndex === t.currentRoundIndex && t.status !== 'completed';
+              const roundBadge = round.completed
+                ? '<span class="tag tag-purple">Selesai</span>'
+                : isCurrent
+                ? '<span class="tag tag-emerald">Aktif</span>'
+                : '<span class="tag">Berikutnya</span>';
+
+              const ruleSubtitle = round.isFinal
+                ? 'Menentukan Juara 1, 2, dan 3 Turnamen'
+                : round.wildcardsCount > 0
+                ? `Lolos: Top ${round.tables[0]?.qualifiersCount ?? 1}/meja + ${round.wildcardsCount} Wildcard (${round.targetAdvancers} org)`
+                : `Lolos: Top ${round.tables[0]?.qualifiersCount ?? 1} per meja (${round.targetAdvancers} org)`;
+
+              return `
+                <div class="bracket-round-col ${isCurrent ? 'is-current-round' : ''}">
+                  <div class="bracket-round-head">
+                    <div>
+                      <h3 style="font-size:1rem;">${esc(round.name)}</h3>
+                      <div style="font-size:0.75rem; color:var(--ink-muted);">${esc(ruleSubtitle)}</div>
+                    </div>
+                    ${roundBadge}
+                  </div>
+
+                  <div class="bracket-tables-stack">
+                    ${round.tables
+                      .map((table) => renderTableCardHtml(t, round, table, shareOrigin))
+                      .join('')}
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      `;
+
+  els.bracketMain.innerHTML =
+    championBannerHtml + organizerBarHtml + viewNavHtml + mainContentHtml;
+
+  // Bind View Mode & Round Switcher
+  els.bracketMain.querySelector('#tab-view-dashboard')?.addEventListener('click', () => {
+    state.viewMode = 'dashboard';
+    renderAll();
+  });
+  els.bracketMain.querySelector('#tab-view-bracket')?.addEventListener('click', () => {
+    state.viewMode = 'bracket';
+    renderAll();
+  });
+  els.bracketMain.querySelectorAll('.btn-td-round-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.selectedRoundIndex = Number(btn.getAttribute('data-round-index') ?? 0);
+      renderAll();
+    });
+  });
+
+  // Bind Dashboard filters & search
+  els.bracketMain.querySelectorAll('.btn-td-status-filter').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.tableStatusFilter = btn.getAttribute('data-status') || 'all';
+      renderAll();
+    });
+  });
+
+  const searchInput = els.bracketMain.querySelector('#input-td-search');
+  if (searchInput) {
+    searchInput.addEventListener('input', (e) => {
+      state.searchQuery = e.target.value;
+      renderAll();
+    });
+    if (preserveSearchFocus) {
+      searchInput.focus();
+      if (typeof searchSelStart === 'number' && typeof searchSelEnd === 'number') {
+        try {
+          searchInput.setSelectionRange(searchSelStart, searchSelEnd);
+        } catch {
+          // Abaikan jika browser tidak mendukung setSelectionRange pada input[type=search]
+        }
+      }
+    }
+  }
+
+  // Bind Leaderboard row -> scroll & sorot meja
+  els.bracketMain.querySelectorAll('[data-focus-table]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      focusTableFromLeaderboard(btn.getAttribute('data-focus-table'));
+    });
+  });
 
   // Bind Panitia mass actions
   els.bracketMain.querySelector('#btn-spawn-all-rooms')?.addEventListener('click', async () => {
@@ -669,9 +1043,8 @@ function renderTournamentBracketView() {
         `/api/tournaments/${encodeURIComponent(t.code)}/rounds/${activeRound.roundIndex}/spawn-rooms`,
         { method: 'POST', body: JSON.stringify({}) }
       );
-      state.activeTournament = res.tournament;
       showToast(`Seluruh room untuk ${activeRound.name} berhasil dibuat!`, 'success');
-      renderAll();
+      applyIncomingTournament(res.tournament, false);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal membuat room.', 'error');
     }
@@ -683,9 +1056,8 @@ function renderTournamentBracketView() {
         `/api/tournaments/${encodeURIComponent(t.code)}/rounds/${activeRound.roundIndex}/start-all`,
         { method: 'POST', body: JSON.stringify({}) }
       );
-      state.activeTournament = res.tournament;
       showToast(`${res.startedCount} meja berhasil dimulai serentak!`, 'success');
-      renderAll();
+      applyIncomingTournament(res.tournament, false);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal memulai meja.', 'error');
     }
@@ -697,9 +1069,8 @@ function renderTournamentBracketView() {
         `/api/tournaments/${encodeURIComponent(t.code)}/rounds/${activeRound.roundIndex}/advance`,
         { method: 'POST', body: JSON.stringify({}) }
       );
-      state.activeTournament = res.tournament;
       showToast(`Peserta lolos berhasil dipindahkan ke ${nextRound?.name ?? 'babak berikutnya'}!`, 'success');
-      renderAll();
+      applyIncomingTournament(res.tournament, false);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal melanjutkan babak.', 'error');
     }
@@ -721,9 +1092,8 @@ function renderTournamentBracketView() {
           `/api/tournaments/${encodeURIComponent(t.code)}/tables/${encodeURIComponent(tableId)}/fill-bots`,
           { method: 'POST', body: JSON.stringify({}) }
         );
-        state.activeTournament = res.tournament;
         showToast('Kursi meja diisi Bot AI untuk simulasi/testing!', 'success');
-        renderAll();
+        applyIncomingTournament(res.tournament, false);
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Gagal mengisi Bot.', 'error');
       }
@@ -739,9 +1109,8 @@ function renderTournamentBracketView() {
           `/api/tournaments/${encodeURIComponent(t.code)}/tables/${encodeURIComponent(tableId)}/start`,
           { method: 'POST', body: JSON.stringify({}) }
         );
-        state.activeTournament = res.tournament;
         showToast('Pertandingan meja dimulai!', 'success');
-        renderAll();
+        applyIncomingTournament(res.tournament, false);
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Gagal memulai meja.', 'error');
       }
@@ -760,6 +1129,8 @@ function renderTournamentBracketView() {
       }
     });
   });
+
+  updateLiveTimerElements(els.bracketMain);
 }
 
 function renderTableCardHtml(t, round, table, shareOrigin) {
@@ -943,6 +1314,17 @@ async function bootstrap() {
   const params = new URLSearchParams(window.location.search);
   const keyFromUrl = params.get('key');
   const codeFromUrl = params.get('code');
+  const viewFromUrl = params.get('view');
+  const projectorFromUrl = params.get('projector');
+
+  if (viewFromUrl === 'bracket') {
+    state.viewMode = 'bracket';
+  }
+  if (projectorFromUrl === '1' || projectorFromUrl === 'true') {
+    state.projectorMode = true;
+  }
+
+  connectTournamentWs();
 
   if (keyFromUrl) {
     await verifyJudgeKey(keyFromUrl, true);
@@ -969,13 +1351,18 @@ async function bootstrap() {
   els.inputJudgeKey?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') els.btnVerifyJudge?.click();
   });
-  els.btnClearJudge?.addEventListener('click', () => {
+  els.btnClearJudge?.addEventListener('click', async () => {
     state.judgeKey = '';
     state.isJudgeVerified = false;
     els.inputJudgeKey.value = '';
     renderRoleStatus();
-    renderAll();
-    showToast('Kembali ke Mode Papan Bracket Publik.', 'info');
+    syncTournamentWatch();
+    if (state.activeCode) {
+      await fetchActiveTournament(state.activeCode, true);
+    } else {
+      renderAll();
+    }
+    showToast('Kembali ke Mode Papan Dashboard & Bracket Publik.', 'info');
   });
 
   document.querySelectorAll('.btn-fill-sample').forEach((btn) => {
@@ -1009,10 +1396,10 @@ async function bootstrap() {
           shuffleParticipants: Boolean(els.chkShuffle.checked),
         }),
       });
-      state.activeCode = res.tournament.code;
-      state.activeTournament = res.tournament;
+      state.viewMode = 'dashboard';
+      applyIncomingTournament(res.tournament, false);
+      syncTournamentWatch();
       showToast(`Turnamen ${res.tournament.code} berhasil dibuat!`, 'success');
-      renderAll();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal membuat turnamen.', 'error');
     }
@@ -1026,13 +1413,21 @@ async function bootstrap() {
     if (e.target === els.manualBackdrop) closeManualResultModal();
   });
 
-  pollHandle = window.setInterval(() => {
-    if (state.activeCode) {
-      fetchActiveTournament(state.activeCode, true);
-    } else {
-      fetchTournamentsList();
+  // Update live countdown timer di semua kartu meja tiap 1 detik tanpa re-render DOM penuh
+  timerTickHandle = window.setInterval(() => {
+    if (state.activeTournament && state.viewMode === 'dashboard') {
+      updateLiveTimerElements(els.bracketMain);
     }
-  }, 3000);
+  }, 1000);
+
+  // Fallback sync ringan (ketika di halaman daftar turnamen, atau bila WS sedang reconnect)
+  pollHandle = window.setInterval(() => {
+    if (!state.activeCode) {
+      fetchTournamentsList();
+    } else if (!ws || ws.readyState !== WebSocket.OPEN) {
+      fetchActiveTournament(state.activeCode, true);
+    }
+  }, 4000);
 }
 
 bootstrap();

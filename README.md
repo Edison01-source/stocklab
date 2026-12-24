@@ -67,8 +67,8 @@ stocklab/
 ├── public/
 │   ├── index.html                # Halaman utama pemain & Host
 │   ├── spectator.html            # Halaman Penonton Publik & Juri Lomba (/spectator, /juri)
-│   ├── tournament.html           # Halaman Mode Turnamen & Bracket Maker (/turnamen)
-│   ├── styles.css                # Desain papan bursa, 3D card flip, Crash/Split FX, & bracket
+│   ├── tournament.html           # Halaman Mode Turnamen, Full Table Dashboard & Bracket (/turnamen)
+│   ├── styles.css                # Desain papan bursa, 3D card flip, Crash/Split FX, & dashboard
 │   ├── assets/
 │   │   ├── cards/                # Ilustrasi WebP 5 Kartu Aksi, 4 Kartu Ekonomi, & belakang kartu
 │   │   └── icons/                # Ikon SVG 4 Sektor, Reksadana, Koin, Crash, Split, Piala, Suara
@@ -81,7 +81,8 @@ stocklab/
 │       ├── judgeView.js          # Konsol Host/Juri & Spectator broadcast bersama
 │       ├── lobby.js              # UI Lobby, preset timer, salin link LAN, dan Modal Panduan
 │       ├── spectator.js          # Logika Penonton Publik & Juri Lomba
-│       ├── tournament.js         # Logika Bracket Maker, spawn room massal, & papan bracket live
+│       ├── tournament.js         # Logika Mode Turnamen, WebSocket live sync, & Bracket Maker
+│       ├── tournamentDashboard.js# Renderer Full Table Dashboard & panel Live Leaderboard
 │       ├── timerUi.js            # Countdown tersinkron server, urgency bar, & kunci baca Ekonomi
 │       └── utils.js              # Helper warna, label, toast, clipboard
 └── docs/

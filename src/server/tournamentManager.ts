@@ -1,15 +1,21 @@
 import crypto from 'node:crypto';
-import { MAX_WEEKS, cloneTimerPreset } from '../shared/constants.ts';
+import { DEBT_REPAYMENT, MAX_WEEKS, cloneTimerPreset } from '../shared/constants.ts';
 import type {
+  AssetId,
   TimerConfig,
+  TournamentDashboardStats,
+  TournamentLeaderboardRow,
   TournamentListItem,
+  TournamentLivePlayerRow,
+  TournamentMetricMode,
   TournamentRound,
   TournamentStandingEntry,
   TournamentTable,
   TournamentView,
 } from '../shared/types.ts';
 import { sanitizeTimerConfig, shuffle, type RngFn } from './engine.ts';
-import type { RoomManager } from './roomManager.ts';
+import type { RoomManager, TournamentRoomPlayerSnapshot } from './roomManager.ts';
+import type { WsClient } from './ws.ts';
 
 export interface CreateTournamentInput {
   name: string;
@@ -158,12 +164,28 @@ function normalizeTableSize(val: unknown, fallback: 3 | 4 | 5 = 4): 3 | 4 | 5 {
   return fallback;
 }
 
+interface TournamentSubscriber {
+  tournamentCode: string;
+  isJudge: boolean;
+}
+
+function emptySharesMap(): Record<AssetId, number> {
+  return {
+    keuangan: 0,
+    konsumer: 0,
+    agrikultur: 0,
+    tambang: 0,
+    reksadana: 0,
+  };
+}
+
 export class TournamentManager {
   private tournaments = new Map<string, TournamentView>();
   private roomToTableRef = new Map<
     string,
     { tournamentCode: string; roundIndex: number; tableId: string }
   >();
+  private subscribers = new Map<WsClient, TournamentSubscriber>();
   private readonly roomManager: RoomManager;
 
   constructor(roomManager: RoomManager) {
@@ -171,6 +193,89 @@ export class TournamentManager {
     this.roomManager.onRoomChange((roomCode) => {
       this.syncFromRoom(roomCode);
     });
+    this.roomManager.registerCustomMessageHandler(
+      'watch_tournament',
+      (client, payload) => {
+        this.handleWatchTournament(
+          client,
+          String(payload.tournamentCode ?? ''),
+          payload.judgeKey !== undefined ? String(payload.judgeKey) : ''
+        );
+      }
+    );
+    this.roomManager.registerCustomMessageHandler('unwatch_tournament', (client) => {
+      this.subscribers.delete(client);
+      client.sendJson({ type: 'tournament_unwatched' });
+    });
+    this.roomManager.onClientDisconnect((client) => {
+      this.subscribers.delete(client);
+    });
+  }
+
+  private handleWatchTournament(
+    client: WsClient,
+    rawCode: string,
+    rawJudgeKey: string
+  ): void {
+    const code = rawCode.trim().toUpperCase();
+    const t = this.tournaments.get(code);
+    if (!t) {
+      throw new Error(`Turnamen "${code}" tidak ditemukan.`);
+    }
+
+    const trimmedKey = rawJudgeKey.trim();
+    let isJudge = false;
+    if (trimmedKey.length > 0) {
+      if (!this.roomManager.verifyJudgeKey(trimmedKey)) {
+        throw new Error(
+          'Kode Akses Juri tidak valid untuk Mode Turnamen. Cek terminal server.'
+        );
+      }
+      isJudge = true;
+    }
+
+    this.subscribers.set(client, { tournamentCode: code, isJudge });
+    this.refreshAllTablesInTournament(t);
+
+    client.sendJson({
+      type: 'tournament_watched',
+      tournamentCode: code,
+      mode: isJudge ? 'judge' : 'public',
+    });
+    client.sendJson({
+      type: 'tournament_update',
+      tournament: this.buildTournamentView(t, isJudge),
+    });
+  }
+
+  public broadcastTournamentUpdate(rawCode: string): void {
+    const code = rawCode.trim().toUpperCase();
+    const t = this.tournaments.get(code);
+    if (!t) return;
+
+    let cachedPublic: TournamentView | null = null;
+    let cachedJudge: TournamentView | null = null;
+
+    for (const [client, sub] of this.subscribers.entries()) {
+      if (sub.tournamentCode !== code) continue;
+      if (sub.isJudge) {
+        if (!cachedJudge) {
+          cachedJudge = this.buildTournamentView(t, true);
+        }
+        client.sendJson({
+          type: 'tournament_update',
+          tournament: cachedJudge,
+        });
+      } else {
+        if (!cachedPublic) {
+          cachedPublic = this.buildTournamentView(t, false);
+        }
+        client.sendJson({
+          type: 'tournament_update',
+          tournament: cachedPublic,
+        });
+      }
+    }
   }
 
   private generateTournamentCode(): string {
@@ -210,12 +315,15 @@ export class TournamentManager {
     return items;
   }
 
-  public getTournament(rawCode: string): TournamentView | null {
+  public getTournament(
+    rawCode: string,
+    options?: { includeJudgeData?: boolean }
+  ): TournamentView | null {
     const code = rawCode.trim().toUpperCase();
     const t = this.tournaments.get(code);
     if (!t) return null;
     this.refreshAllTablesInTournament(t);
-    return structuredClone(t);
+    return this.buildTournamentView(t, Boolean(options?.includeJudgeData));
   }
 
   public createTournament(
@@ -319,7 +427,7 @@ export class TournamentManager {
     };
 
     this.tournaments.set(code, tournament);
-    return structuredClone(tournament);
+    return this.buildTournamentView(tournament, true);
   }
 
   public spawnRoomsForRound(rawCode: string, roundIndex: number): TournamentView {
@@ -366,7 +474,8 @@ export class TournamentManager {
     }
     t.updatedAt = Date.now();
     this.refreshAllTablesInTournament(t);
-    return structuredClone(t);
+    this.broadcastTournamentUpdate(t.code);
+    return this.buildTournamentView(t, true);
   }
 
   public fillTableWithBots(rawCode: string, tableId: string): TournamentView {
@@ -379,7 +488,8 @@ export class TournamentManager {
     this.roomManager.fillRoomWithBots(table.roomCode, table.assignedPlayers);
     this.syncTableFromRoom(t, table);
     t.updatedAt = Date.now();
-    return structuredClone(t);
+    this.broadcastTournamentUpdate(t.code);
+    return this.buildTournamentView(t, true);
   }
 
   public startTableRoom(rawCode: string, tableId: string): TournamentView {
@@ -392,7 +502,8 @@ export class TournamentManager {
     this.syncTableFromRoom(t, table);
     if (t.status === 'setup') t.status = 'running';
     t.updatedAt = Date.now();
-    return structuredClone(t);
+    this.broadcastTournamentUpdate(t.code);
+    return this.buildTournamentView(t, true);
   }
 
   public startAllReadyTablesInRound(
@@ -430,8 +541,9 @@ export class TournamentManager {
       t.status = 'running';
     }
     t.updatedAt = Date.now();
+    this.broadcastTournamentUpdate(t.code);
     return {
-      tournament: structuredClone(t),
+      tournament: this.buildTournamentView(t, true),
       startedCount,
       skippedTables,
     };
@@ -479,7 +591,8 @@ export class TournamentManager {
     }
 
     t.updatedAt = Date.now();
-    return structuredClone(t);
+    this.broadcastTournamentUpdate(t.code);
+    return this.buildTournamentView(t, true);
   }
 
   public advanceRound(rawCode: string, roundIndex: number): TournamentView {
@@ -502,7 +615,8 @@ export class TournamentManager {
     if (round.isFinal) {
       this.finalizeTournamentFromFinalRound(t, round);
       t.updatedAt = Date.now();
-      return structuredClone(t);
+      this.broadcastTournamentUpdate(t.code);
+      return this.buildTournamentView(t, true);
     }
 
     const nextRound = t.rounds[roundIndex + 1];
@@ -510,7 +624,7 @@ export class TournamentManager {
       throw new Error('Babak berikutnya tidak ditemukan.');
     }
     if (round.completed) {
-      return structuredClone(t);
+      return this.buildTournamentView(t, true);
     }
 
     const qualifiedEntries = this.computeAndMarkQualifiers(round);
@@ -546,7 +660,8 @@ export class TournamentManager {
     round.completed = true;
     t.currentRoundIndex = nextRound.roundIndex;
     t.updatedAt = Date.now();
-    return structuredClone(t);
+    this.broadcastTournamentUpdate(t.code);
+    return this.buildTournamentView(t, true);
   }
 
   public deleteTournament(rawCode: string): boolean {
@@ -558,6 +673,12 @@ export class TournamentManager {
         if (table.roomCode) {
           this.roomToTableRef.delete(table.roomCode);
         }
+      }
+    }
+    for (const [client, sub] of this.subscribers.entries()) {
+      if (sub.tournamentCode === code) {
+        client.sendJson({ type: 'tournament_deleted', tournamentCode: code });
+        this.subscribers.delete(client);
       }
     }
     return this.tournaments.delete(code);
@@ -598,6 +719,7 @@ export class TournamentManager {
       this.finalizeTournamentFromFinalRound(t, round);
     }
     t.updatedAt = Date.now();
+    this.broadcastTournamentUpdate(t.code);
   }
 
   private refreshAllTablesInTournament(t: TournamentView): void {
@@ -764,4 +886,404 @@ export class TournamentManager {
     t.champion = { ...sorted[0] };
     t.podium = sorted.slice(0, 3).map((e) => ({ ...e }));
   }
+
+  private buildTournamentView(
+    t: TournamentView,
+    includeJudgeData: boolean
+  ): TournamentView {
+    const view = structuredClone(t);
+    view.isJudgeView = includeJudgeData;
+
+    for (const round of view.rounds) {
+      this.populateRoundDashboard(round, includeJudgeData);
+    }
+
+    const activeRound =
+      view.rounds[view.currentRoundIndex] ?? view.rounds[view.rounds.length - 1];
+    view.liveLeaderboard = activeRound?.liveLeaderboard ?? [];
+    view.dashboardStats = activeRound?.dashboardStats;
+
+    return view;
+  }
+
+  private populateRoundDashboard(
+    round: TournamentRound,
+    includeJudgeData: boolean
+  ): void {
+    const allTablesFinished =
+      round.tables.length > 0 &&
+      round.tables.every((tb) => tb.status === 'finished' && tb.results.length > 0);
+
+    // 1. Lengkapi data live per meja (harga sektor, timer, pemain aktif, & ranking meja)
+    for (const table of round.tables) {
+      const snap = table.roomCode
+        ? this.roomManager.getTournamentRoomSnapshot(table.roomCode)
+        : { exists: false };
+
+      if (snap.exists) {
+        table.liveSectors = snap.sectors ? snap.sectors.map((s) => ({ ...s })) : [];
+        table.liveReksadanaPrice = snap.reksadanaPrice ?? 5;
+        table.liveTimer = snap.timer ? { ...snap.timer } : null;
+        table.liveActivePlayerName = snap.activePlayerName ?? null;
+        table.lastUpdatedAt = snap.lastActivityAt ?? Date.now();
+      } else {
+        table.liveSectors = [];
+        table.liveReksadanaPrice = undefined;
+        table.liveTimer = null;
+        table.liveActivePlayerName = null;
+      }
+
+      const snapPlayersByName = new Map<string, TournamentRoomPlayerSnapshot>();
+      for (const sp of snap.players ?? []) {
+        snapPlayersByName.set(sp.name.trim().toLowerCase(), sp);
+      }
+
+      const livePlayers: TournamentLivePlayerRow[] = [];
+
+      if (table.status === 'finished' && table.results.length > 0) {
+        for (const r of table.results) {
+          const sp = snapPlayersByName.get(r.playerName.trim().toLowerCase());
+          const debts = r.debts ?? sp?.debts ?? 0;
+          const portfolioValue = r.portfolioValue ?? sp?.portfolioValue ?? 0;
+          const cashCoins = r.cashCoins ?? sp?.coins ?? null;
+          livePlayers.push({
+            playerId: sp?.id,
+            playerName: r.playerName,
+            avatarColor: sp?.avatarColor,
+            isBot: sp?.isBot ?? false,
+            connected: sp ? sp.connected : true,
+            joined: true,
+            turnRank: sp?.turnRank ?? r.rank,
+            shares: sp ? { ...sp.shares } : emptySharesMap(),
+            totalShares: sp?.totalShares ?? 0,
+            portfolioValue,
+            debts,
+            debtPenalty: debts * DEBT_REPAYMENT,
+            coins: cashCoins,
+            currentBid: null,
+            liveNetWorth: r.score,
+            rankMetric: r.score,
+            rankMetricMode: 'final',
+            tableRank: r.rank,
+            qualified: r.qualified,
+            projectedQualified: r.qualified,
+            qualificationReason: r.qualificationReason,
+          });
+        }
+      } else if (table.status === 'playing' && snap.exists && (snap.players?.length ?? 0) > 0) {
+        const rawRows: TournamentLivePlayerRow[] = (snap.players ?? []).map((sp) => {
+          const rankMetricMode: TournamentMetricMode = includeJudgeData
+            ? 'live_net_worth'
+            : 'public_portfolio';
+          return {
+            playerId: sp.id,
+            playerName: sp.name,
+            avatarColor: sp.avatarColor,
+            isBot: sp.isBot,
+            connected: sp.connected,
+            joined: true,
+            turnRank: sp.turnRank,
+            shares: { ...sp.shares },
+            totalShares: sp.totalShares,
+            portfolioValue: sp.portfolioValue,
+            debts: sp.debts,
+            debtPenalty: sp.debtPenalty,
+            coins: includeJudgeData ? sp.coins : null,
+            currentBid: includeJudgeData ? sp.currentBid : null,
+            liveNetWorth: includeJudgeData ? sp.estimatedNetWorth : null,
+            rankMetric: includeJudgeData ? sp.estimatedNetWorth : sp.portfolioValue,
+            rankMetricMode,
+            tableRank: 0,
+            qualified: false,
+            projectedQualified: false,
+          };
+        });
+
+        rawRows.sort((a, b) => {
+          if (b.rankMetric !== a.rankMetric) return b.rankMetric - a.rankMetric;
+          if (b.portfolioValue !== a.portfolioValue) {
+            return b.portfolioValue - a.portfolioValue;
+          }
+          if (a.debts !== b.debts) return a.debts - b.debts;
+          if (b.totalShares !== a.totalShares) return b.totalShares - a.totalShares;
+          return (a.turnRank || 99) - (b.turnRank || 99);
+        });
+        rawRows.forEach((row, idx) => {
+          row.tableRank = idx + 1;
+          livePlayers.push(row);
+        });
+      } else if (table.status === 'lobby' && snap.exists) {
+        const seenLower = new Set<string>();
+        let idx = 0;
+        for (const sp of snap.players ?? []) {
+          seenLower.add(sp.name.trim().toLowerCase());
+          idx++;
+          livePlayers.push({
+            playerId: sp.id,
+            playerName: sp.name,
+            avatarColor: sp.avatarColor,
+            isBot: sp.isBot,
+            connected: sp.connected,
+            joined: true,
+            turnRank: idx,
+            shares: { ...sp.shares },
+            totalShares: sp.totalShares,
+            portfolioValue: 0,
+            debts: 0,
+            debtPenalty: 0,
+            coins: includeJudgeData ? sp.coins : null,
+            currentBid: null,
+            liveNetWorth: null,
+            rankMetric: 0,
+            rankMetricMode: 'pending',
+            tableRank: idx,
+            qualified: false,
+            projectedQualified: false,
+          });
+        }
+        for (const assigned of table.assignedPlayers) {
+          if (seenLower.has(assigned.trim().toLowerCase())) continue;
+          idx++;
+          livePlayers.push({
+            playerName: assigned,
+            isBot: false,
+            connected: false,
+            joined: false,
+            turnRank: idx,
+            shares: emptySharesMap(),
+            totalShares: 0,
+            portfolioValue: 0,
+            debts: 0,
+            debtPenalty: 0,
+            coins: null,
+            currentBid: null,
+            liveNetWorth: null,
+            rankMetric: 0,
+            rankMetricMode: 'pending',
+            tableRank: idx,
+            qualified: false,
+            projectedQualified: false,
+          });
+        }
+      } else {
+        table.assignedPlayers.forEach((assigned, idx) => {
+          livePlayers.push({
+            playerName: assigned,
+            isBot: false,
+            connected: false,
+            joined: false,
+            turnRank: idx + 1,
+            shares: emptySharesMap(),
+            totalShares: 0,
+            portfolioValue: 0,
+            debts: 0,
+            debtPenalty: 0,
+            coins: null,
+            currentBid: null,
+            liveNetWorth: null,
+            rankMetric: 0,
+            rankMetricMode: 'pending',
+            tableRank: idx + 1,
+            qualified: false,
+            projectedQualified: false,
+          });
+        });
+      }
+
+      table.livePlayers = livePlayers;
+    }
+
+    // 2. Hitung proyeksi lolos LIVE (untuk Mode Juri saat meja bermain, atau resmi saat semua selesai)
+    if (!round.completed && !allTablesFinished) {
+      if (round.isFinal && includeJudgeData) {
+        const finalTable = round.tables[0];
+        const first = finalTable?.livePlayers?.[0];
+        if (first && first.rankMetricMode !== 'pending') {
+          first.projectedQualified = true;
+          first.qualificationReason = 'champion';
+        }
+      } else if (!round.isFinal && includeJudgeData) {
+        const guaranteedPerTable = Math.max(
+          1,
+          Math.floor(round.targetAdvancers / Math.max(1, round.tables.length))
+        );
+        let projectedSelected = 0;
+        const remainingWildcardPool: TournamentLivePlayerRow[] = [];
+
+        for (const table of round.tables) {
+          const rows = table.livePlayers ?? [];
+          for (const row of rows) {
+            if (row.rankMetricMode === 'pending') continue;
+            row.projectedQualified = false;
+            row.qualificationReason = undefined;
+          }
+          const activeRows = rows.filter((r) => r.rankMetricMode !== 'pending');
+          activeRows.forEach((row, idx) => {
+            if (idx < guaranteedPerTable && projectedSelected < round.targetAdvancers) {
+              row.projectedQualified = true;
+              row.qualificationReason =
+                guaranteedPerTable === 1 ? 'table_winner' : 'top_cut';
+              projectedSelected++;
+            } else {
+              remainingWildcardPool.push(row);
+            }
+          });
+        }
+
+        const wildcardsNeeded = Math.max(0, round.targetAdvancers - projectedSelected);
+        if (wildcardsNeeded > 0 && remainingWildcardPool.length > 0) {
+          remainingWildcardPool.sort((a, b) => {
+            if (b.rankMetric !== a.rankMetric) return b.rankMetric - a.rankMetric;
+            if (a.tableRank !== b.tableRank) return a.tableRank - b.tableRank;
+            if (a.debts !== b.debts) return a.debts - b.debts;
+            return b.portfolioValue - a.portfolioValue;
+          });
+          for (
+            let i = 0;
+            i < Math.min(wildcardsNeeded, remainingWildcardPool.length);
+            i++
+          ) {
+            remainingWildcardPool[i].projectedQualified = true;
+            remainingWildcardPool[i].qualificationReason = 'wildcard';
+          }
+        }
+      }
+    }
+
+    // 3. Susun Live Leaderboard lintas semua meja dalam babak ini
+    const leaderboard: TournamentLeaderboardRow[] = [];
+    for (const table of round.tables) {
+      for (const p of table.livePlayers ?? []) {
+        leaderboard.push({
+          overallRank: 0,
+          playerName: p.playerName,
+          avatarColor: p.avatarColor,
+          isBot: p.isBot,
+          connected: p.connected,
+          joined: p.joined,
+          roundIndex: round.roundIndex,
+          roundName: round.name,
+          tableId: table.id,
+          tableLabel: table.label,
+          roomCode: table.roomCode,
+          tableStatus: table.status,
+          livePhase: table.livePhase,
+          liveWeek: table.liveWeek,
+          liveMaxWeeks: table.liveMaxWeeks,
+          tableRank: p.tableRank,
+          score: p.liveNetWorth,
+          cashCoins: p.coins,
+          portfolioValue: p.portfolioValue,
+          debts: p.debts,
+          totalShares: p.totalShares,
+          metricMode: p.rankMetricMode,
+          qualified: p.qualified,
+          projectedQualified: p.projectedQualified,
+          qualificationReason: p.qualificationReason,
+        });
+      }
+    }
+
+    const modeTier = (mode: TournamentMetricMode): number => {
+      if (includeJudgeData) {
+        // Di Mode Juri, final & live_net_worth punya satuan setara (Koin+Portofolio-13*Utang) sehingga bisa bersaing langsung!
+        return mode === 'pending' ? 2 : 0;
+      }
+      // Di Mode Publik, meja selesai (skor resmi) di atas, diikuti meja bermain (portofolio publik), lalu lobby/pending
+      if (mode === 'final') return 0;
+      if (mode === 'public_portfolio') return 1;
+      return 2;
+    };
+
+    leaderboard.sort((a, b) => {
+      const ta = modeTier(a.metricMode);
+      const tb = modeTier(b.metricMode);
+      if (ta !== tb) return ta - tb;
+
+      if (ta === 0) {
+        const sa = a.score ?? -Infinity;
+        const sb = b.score ?? -Infinity;
+        if (sb !== sa) return sb - sa;
+        if (a.tableRank !== b.tableRank) return a.tableRank - b.tableRank;
+        if (b.portfolioValue !== a.portfolioValue) {
+          return b.portfolioValue - a.portfolioValue;
+        }
+        return a.debts - b.debts;
+      }
+
+      if (ta === 1) {
+        if (b.portfolioValue !== a.portfolioValue) {
+          return b.portfolioValue - a.portfolioValue;
+        }
+        if (b.totalShares !== a.totalShares) return b.totalShares - a.totalShares;
+        if (a.debts !== b.debts) return a.debts - b.debts;
+        return a.tableRank - b.tableRank;
+      }
+
+      if (a.joined !== b.joined) return a.joined ? -1 : 1;
+      if (a.tableLabel !== b.tableLabel) {
+        return a.tableLabel.localeCompare(b.tableLabel, 'id');
+      }
+      return a.tableRank - b.tableRank;
+    });
+
+    leaderboard.forEach((row, idx) => {
+      row.overallRank = idx + 1;
+    });
+    round.liveLeaderboard = leaderboard;
+
+    // 4. Ringkasan KPI Dashboard babak ini
+    let pendingTables = 0;
+    let lobbyTables = 0;
+    let playingTables = 0;
+    let finishedTables = 0;
+    let weekSum = 0;
+    let weekCount = 0;
+
+    for (const table of round.tables) {
+      if (table.status === 'pending') pendingTables++;
+      else if (table.status === 'lobby') lobbyTables++;
+      else if (table.status === 'playing') {
+        playingTables++;
+        weekSum += table.liveWeek;
+        weekCount++;
+      } else if (table.status === 'finished') {
+        finishedTables++;
+        weekSum += table.liveMaxWeeks || MAX_WEEKS;
+        weekCount++;
+      }
+    }
+
+    const joinedPlayers = leaderboard.filter((r) => r.joined).length;
+    const connectedPlayers = leaderboard.filter((r) => r.connected).length;
+    const leaderRow = leaderboard.find((r) => r.metricMode !== 'pending') ?? null;
+
+    const stats: TournamentDashboardStats = {
+      roundIndex: round.roundIndex,
+      roundName: round.name,
+      totalTables: round.tables.length,
+      pendingTables,
+      lobbyTables,
+      playingTables,
+      finishedTables,
+      totalPlayersInRound: leaderboard.length,
+      joinedPlayers,
+      connectedPlayers,
+      avgWeek: weekCount > 0 ? Number((weekSum / weekCount).toFixed(1)) : 0,
+      topLeader: leaderRow
+        ? {
+            playerName: leaderRow.playerName,
+            value:
+              leaderRow.metricMode === 'public_portfolio'
+                ? leaderRow.portfolioValue
+                : leaderRow.score ?? 0,
+            tableLabel: leaderRow.tableLabel,
+            metricMode: leaderRow.metricMode,
+          }
+        : null,
+    };
+
+    round.dashboardStats = stats;
+  }
 }
+

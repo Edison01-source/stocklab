@@ -834,7 +834,7 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
         assert.ok(text.includes('<svg'), `Expected <svg> markup for ${iconPath}`);
       }
 
-      for (const scriptPath of ['/js/fx.js', '/js/sfx.js']) {
+      for (const scriptPath of ['/js/fx.js', '/js/sfx.js', '/js/tournamentDashboard.js']) {
         const res = await fetch(`${baseUrl}${scriptPath}`);
         assert.equal(res.status, 200, `Expected HTTP 200 for ${scriptPath}`);
         assert.match(res.headers.get('content-type') ?? '', /application\/javascript/);
@@ -843,4 +843,236 @@ describe('Live HTTP + WebSocket Multiplayer Integration', () => {
       await app.close();
     }
   });
+
+  it('streams live Full Table Dashboard & Leaderboard updates over WebSocket with strict Public coin privacy vs Judge live Net Worth audit', async () => {
+    const app = createStocklabServer(0, 'DASH88');
+    await new Promise<void>((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const port = (app.server.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const wsUrl = `ws://127.0.0.1:${port}/ws`;
+
+    const pubWs = new TestWsClient(wsUrl);
+    const judgeWs = new TestWsClient(wsUrl);
+    const badWs = new TestWsClient(wsUrl);
+
+    try {
+      const participants = Array.from({ length: 12 }, (_, i) => `Tim${i + 1}`);
+      const createRes = await fetch(`${baseUrl}/api/tournaments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-judge-key': 'DASH88' },
+        body: JSON.stringify({
+          name: 'Dashboard Live Cup',
+          participants,
+          preferredTableSize: 4,
+          finalTableSize: 4,
+          shuffleParticipants: false,
+        }),
+      });
+      assert.equal(createRes.status, 201);
+      const { tournament: created } = (await createRes.json()) as {
+        tournament: { code: string };
+      };
+      const code = created.code;
+
+      // Spawn semua 3 room dan isi + mulai Meja 1 & Meja 2
+      assert.equal(
+        (
+          await fetch(`${baseUrl}/api/tournaments/${code}/rounds/0/spawn-rooms`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-judge-key': 'DASH88' },
+            body: '{}',
+          })
+        ).status,
+        200
+      );
+      assert.equal(
+        (
+          await fetch(`${baseUrl}/api/tournaments/${code}/tables/r0_t1/fill-bots`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-judge-key': 'DASH88' },
+            body: '{}',
+          })
+        ).status,
+        200
+      );
+      assert.equal(
+        (
+          await fetch(`${baseUrl}/api/tournaments/${code}/tables/r0_t2/fill-bots`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-judge-key': 'DASH88' },
+            body: '{}',
+          })
+        ).status,
+        200
+      );
+      assert.equal(
+        (
+          await fetch(`${baseUrl}/api/tournaments/${code}/rounds/0/start-all`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-judge-key': 'DASH88' },
+            body: '{}',
+          })
+        ).status,
+        200
+      );
+
+      await Promise.all([pubWs.waitOpen(), judgeWs.waitOpen(), badWs.waitOpen()]);
+
+      // 1. Kode juri salah pada watch_tournament wajib ditolak
+      badWs.send('watch_tournament', { tournamentCode: code, judgeKey: 'SALAH99' });
+      const errMsg = await badWs.nextMessage((m) => m.type === 'error');
+      assert.match(String(errMsg.message), /Kode Akses Juri tidak valid/);
+
+      // 2. Penonton Publik subscribe -> menerima live dashboard TANPA membocorkan koin meja yang bermain
+      pubWs.send('watch_tournament', { tournamentCode: code });
+      const pubWatched = await pubWs.nextMessage((m) => m.type === 'tournament_watched');
+      assert.equal(pubWatched.mode, 'public');
+      const pubUpdate = (await pubWs.nextMessage((m) => m.type === 'tournament_update'))
+        .tournament as {
+        isJudgeView: boolean;
+        dashboardStats: { playingTables: number; lobbyTables: number; totalTables: number };
+        rounds: Array<{
+          tables: Array<{
+            id: string;
+            status: string;
+            liveSectors: Array<{ sector: string; price: number }>;
+            liveReksadanaPrice: number;
+            livePlayers: Array<{
+              playerName: string;
+              coins: number | null;
+              currentBid: number | null;
+              liveNetWorth: number | null;
+              rankMetricMode: string;
+            }>;
+          }>;
+        }>;
+        liveLeaderboard: Array<{
+          overallRank: number;
+          tableId: string;
+          score: number | null;
+          cashCoins: number | null;
+          metricMode: string;
+        }>;
+      };
+
+      assert.equal(pubUpdate.isJudgeView, false);
+      assert.equal(pubUpdate.dashboardStats.totalTables, 3);
+      assert.equal(pubUpdate.dashboardStats.playingTables, 2);
+      assert.equal(pubUpdate.dashboardStats.lobbyTables, 1);
+
+      const pubTable1 = pubUpdate.rounds[0].tables.find((tb) => tb.id === 'r0_t1')!;
+      assert.equal(pubTable1.status, 'playing');
+      assert.equal(pubTable1.liveSectors.length, 4);
+      assert.equal(typeof pubTable1.liveReksadanaPrice, 'number');
+      for (const lp of pubTable1.livePlayers) {
+        assert.equal(lp.coins, null, 'Mode Publik tidak boleh menerima koin pemain saat meja bermain');
+        assert.equal(lp.currentBid, null);
+        assert.equal(lp.liveNetWorth, null);
+        assert.equal(lp.rankMetricMode, 'public_portfolio');
+      }
+      for (const lbRow of pubUpdate.liveLeaderboard.filter((r) => r.tableId === 'r0_t1')) {
+        assert.equal(lbRow.score, null);
+        assert.equal(lbRow.cashCoins, null);
+        assert.equal(lbRow.metricMode, 'public_portfolio');
+      }
+
+      // Verifikasi endpoint HTTP GET tanpa judge key juga menyembunyikan koin
+      const httpPub = (await (await fetch(`${baseUrl}/api/tournaments/${code}`)).json()) as {
+        tournament: { isJudgeView: boolean; liveLeaderboard: Array<{ tableId: string; cashCoins: number | null }> };
+      };
+      assert.equal(httpPub.tournament.isJudgeView, false);
+      for (const row of httpPub.tournament.liveLeaderboard.filter((r) => r.tableId === 'r0_t1')) {
+        assert.equal(row.cashCoins, null);
+      }
+
+      // 3. Panitia/Juri subscribe -> mendapat live Net Worth, koin asli, dan proyeksi lolos (termasuk Wildcard)
+      judgeWs.send('watch_tournament', { tournamentCode: code, judgeKey: 'DASH88' });
+      const judgeWatched = await judgeWs.nextMessage((m) => m.type === 'tournament_watched');
+      assert.equal(judgeWatched.mode, 'judge');
+      const judgeUpdate = (await judgeWs.nextMessage((m) => m.type === 'tournament_update'))
+        .tournament as {
+        isJudgeView: boolean;
+        liveLeaderboard: Array<{
+          tableId: string;
+          score: number | null;
+          cashCoins: number | null;
+          metricMode: string;
+          projectedQualified: boolean;
+        }>;
+      };
+      assert.equal(judgeUpdate.isJudgeView, true);
+      const judgePlayingRows = judgeUpdate.liveLeaderboard.filter((r) => r.tableId === 'r0_t1');
+      assert.equal(judgePlayingRows.length, 4);
+      for (const row of judgePlayingRows) {
+        assert.equal(row.metricMode, 'live_net_worth');
+        assert.equal(typeof row.score, 'number');
+        assert.equal(typeof row.cashCoins, 'number');
+      }
+      assert.ok(
+        judgeUpdate.liveLeaderboard.some((r) => r.projectedQualified),
+        'Mode Juri wajib menghitung proyeksi zona lolos secara live'
+      );
+
+      // 4. Catat hasil Meja 3 -> kedua subscriber (Publik & Juri) langsung menerima push live update via WS!
+      const manualRes = await fetch(`${baseUrl}/api/tournaments/${code}/tables/r0_t3/result`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-judge-key': 'DASH88' },
+        body: JSON.stringify({
+          entries: [
+            { playerName: 'Tim9', score: 52 },
+            { playerName: 'Tim10', score: 37 },
+            { playerName: 'Tim11', score: 25 },
+            { playerName: 'Tim12', score: 18 },
+          ],
+        }),
+      });
+      assert.equal(manualRes.status, 200);
+
+      // Penonton Publik otomatis menerima push dengan Tim9 (#1, skor resmi 52) di puncak leaderboard,
+      // sementara pemain Meja 1 (masih playing) tetap coins: null!
+      const livePubPush = (
+        await pubWs.nextMessage(
+          (m) =>
+            m.type === 'tournament_update' &&
+            ((m.tournament as { dashboardStats?: { finishedTables?: number } }).dashboardStats
+              ?.finishedTables ?? 0) === 1
+        )
+      ).tournament as {
+        liveLeaderboard: Array<{
+          overallRank: number;
+          playerName: string;
+          tableId: string;
+          score: number | null;
+          cashCoins: number | null;
+          metricMode: string;
+        }>;
+      };
+      assert.equal(livePubPush.liveLeaderboard[0].playerName, 'Tim9');
+      assert.equal(livePubPush.liveLeaderboard[0].score, 52);
+      assert.equal(livePubPush.liveLeaderboard[0].metricMode, 'final');
+      for (const r of livePubPush.liveLeaderboard.filter((x) => x.tableId === 'r0_t1')) {
+        assert.equal(r.cashCoins, null);
+      }
+
+      // Juri juga menerima push live yang sama dengan skor akhir Tim9 = 52 di peringkat #1
+      const liveJudgePush = (
+        await judgeWs.nextMessage(
+          (m) =>
+            m.type === 'tournament_update' &&
+            ((m.tournament as { dashboardStats?: { finishedTables?: number } }).dashboardStats
+              ?.finishedTables ?? 0) === 1
+        )
+      ).tournament as {
+        liveLeaderboard: Array<{ playerName: string; score: number | null }>;
+      };
+      assert.equal(liveJudgePush.liveLeaderboard[0].playerName, 'Tim9');
+      assert.equal(liveJudgePush.liveLeaderboard[0].score, 52);
+    } finally {
+      pubWs.close();
+      judgeWs.close();
+      badWs.close();
+      await app.close();
+    }
+  });
 });
+

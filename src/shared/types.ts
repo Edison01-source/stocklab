@@ -384,6 +384,96 @@ export interface TournamentStandingEntry {
   qualificationReason?: 'table_winner' | 'top_cut' | 'wildcard' | 'champion';
 }
 
+export interface TournamentLiveSectorPrice {
+  sector: SectorId;
+  price: number;
+  trackIndex: number;
+  startIndex: number;
+}
+
+export type TournamentMetricMode =
+  | 'final'
+  | 'live_net_worth'
+  | 'public_portfolio'
+  | 'pending';
+
+export interface TournamentLivePlayerRow {
+  playerId?: string;
+  playerName: string;
+  avatarColor?: string;
+  isBot: boolean;
+  connected: boolean;
+  joined: boolean;
+  turnRank: number;
+  shares: Record<AssetId, number>;
+  totalShares: number;
+  portfolioValue: number;
+  debts: number;
+  debtPenalty: number;
+  /** Terisi hanya pada Mode Juri terverifikasi atau saat meja sudah selesai (finished). Null di Mode Publik saat meja bermain. */
+  coins: number | null;
+  /** Bid rahasia aktif — hanya terisi di Mode Juri terverifikasi saat bermain. */
+  currentBid: number | null;
+  /** Skor resmi jika finished, estimasi net worth (Koin+Portofolio-13*Utang) jika Mode Juri, atau null di Mode Publik saat playing. */
+  liveNetWorth: number | null;
+  /** Nilai pembanding utama untuk urutan meja (finalScore / liveNetWorth / portfolioValue). */
+  rankMetric: number;
+  rankMetricMode: TournamentMetricMode;
+  tableRank: number;
+  qualified: boolean;
+  projectedQualified: boolean;
+  qualificationReason?: 'table_winner' | 'top_cut' | 'wildcard' | 'champion';
+}
+
+export interface TournamentLeaderboardRow {
+  overallRank: number;
+  playerName: string;
+  avatarColor?: string;
+  isBot: boolean;
+  connected: boolean;
+  joined: boolean;
+  roundIndex: number;
+  roundName: string;
+  tableId: string;
+  tableLabel: string;
+  roomCode: string | null;
+  tableStatus: TournamentTableStatus;
+  livePhase: GamePhase | null;
+  liveWeek: number;
+  liveMaxWeeks: number;
+  tableRank: number;
+  /** Skor akhir resmi (finished) atau estimasi net worth live (Mode Juri); null di Mode Publik saat meja masih bermain. */
+  score: number | null;
+  cashCoins: number | null;
+  portfolioValue: number;
+  debts: number;
+  totalShares: number;
+  metricMode: TournamentMetricMode;
+  qualified: boolean;
+  projectedQualified: boolean;
+  qualificationReason?: 'table_winner' | 'top_cut' | 'wildcard' | 'champion';
+}
+
+export interface TournamentDashboardStats {
+  roundIndex: number;
+  roundName: string;
+  totalTables: number;
+  pendingTables: number;
+  lobbyTables: number;
+  playingTables: number;
+  finishedTables: number;
+  totalPlayersInRound: number;
+  joinedPlayers: number;
+  connectedPlayers: number;
+  avgWeek: number;
+  topLeader: {
+    playerName: string;
+    value: number;
+    tableLabel: string;
+    metricMode: TournamentMetricMode;
+  } | null;
+}
+
 export interface TournamentTable {
   id: string;
   roundIndex: number;
@@ -400,6 +490,12 @@ export interface TournamentTable {
   qualifiersCount: number;
   results: TournamentStandingEntry[];
   isManualResult: boolean;
+  liveSectors?: TournamentLiveSectorPrice[];
+  liveReksadanaPrice?: number;
+  liveTimer?: PublicPhaseTimer | null;
+  liveActivePlayerName?: string | null;
+  livePlayers?: TournamentLivePlayerRow[];
+  lastUpdatedAt?: number;
 }
 
 export interface TournamentRound {
@@ -410,6 +506,8 @@ export interface TournamentRound {
   wildcardsCount: number;
   tables: TournamentTable[];
   completed: boolean;
+  liveLeaderboard?: TournamentLeaderboardRow[];
+  dashboardStats?: TournamentDashboardStats;
 }
 
 export interface TournamentView {
@@ -426,6 +524,9 @@ export interface TournamentView {
   rounds: TournamentRound[];
   champion: TournamentStandingEntry | null;
   podium: TournamentStandingEntry[];
+  isJudgeView?: boolean;
+  liveLeaderboard?: TournamentLeaderboardRow[];
+  dashboardStats?: TournamentDashboardStats;
 }
 
 export interface TournamentListItem {
@@ -439,4 +540,3 @@ export interface TournamentListItem {
   championName: string | null;
   updatedAt: number;
 }
-

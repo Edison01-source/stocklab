@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
+import { ASSET_IDS, DEBT_REPAYMENT, SECTOR_CONFIGS } from '../shared/constants.ts';
 import type {
   ActionPlayPayload,
+  AssetId,
   GamePhase,
   GameState,
   PublicPhaseTimer,
@@ -8,6 +10,7 @@ import type {
   SellOrderPayload,
   SpectatorMode,
   TimerConfig,
+  TournamentLiveSectorPrice,
 } from '../shared/types.ts';
 import {
   addPlayerToLobby,
@@ -15,6 +18,7 @@ import {
   createInitialGameState,
   forceEconomyContinueByJudge,
   getActivePlayerId,
+  getAssetPrice,
   getJudgeGameState,
   getPublicGameStateForPlayer,
   handleActionTurnTimeout,
@@ -89,6 +93,23 @@ export interface RoomManagerOptions {
   timerScale?: number;
 }
 
+export interface TournamentRoomPlayerSnapshot {
+  id: string;
+  name: string;
+  avatarColor: string;
+  isBot: boolean;
+  connected: boolean;
+  turnRank: number;
+  coins: number;
+  currentBid: number | null;
+  debts: number;
+  debtPenalty: number;
+  shares: Record<AssetId, number>;
+  totalShares: number;
+  portfolioValue: number;
+  estimatedNetWorth: number;
+}
+
 export interface TournamentRoomSnapshot {
   exists: boolean;
   phase?: GamePhase;
@@ -98,6 +119,12 @@ export interface TournamentRoomSnapshot {
   connectedCount?: number;
   playerNames?: string[];
   finalStandings?: GameState['finalStandings'];
+  timer?: PublicPhaseTimer;
+  sectors?: TournamentLiveSectorPrice[];
+  reksadanaPrice?: number;
+  activePlayerName?: string | null;
+  players?: TournamentRoomPlayerSnapshot[];
+  lastActivityAt?: number;
 }
 
 const BOT_NAMES = ['Bot Ardi', 'Bot Citra', 'Bot Dimas', 'Bot Nadia', 'Bot Reza'];
@@ -106,6 +133,11 @@ export class RoomManager {
   private rooms = new Map<string, RoomRecord>();
   private sessions = new Map<string, ClientSession>(); // client.id -> session
   private roomChangeListeners: Array<(roomCode: string) => void> = [];
+  private customMessageHandlers = new Map<
+    string,
+    (client: WsClient, payload: Record<string, unknown>) => void
+  >();
+  private clientDisconnectListeners: Array<(client: WsClient) => void> = [];
   private cleanupTimer: NodeJS.Timeout;
   private readonly timerScale: number;
   public readonly judgeKey: string;
@@ -139,6 +171,17 @@ export class RoomManager {
 
   public onRoomChange(listener: (roomCode: string) => void): void {
     this.roomChangeListeners.push(listener);
+  }
+
+  public registerCustomMessageHandler(
+    type: string,
+    handler: (client: WsClient, payload: Record<string, unknown>) => void
+  ): void {
+    this.customMessageHandlers.set(type, handler);
+  }
+
+  public onClientDisconnect(listener: (client: WsClient) => void): void {
+    this.clientDisconnectListeners.push(listener);
   }
 
   private emitRoomChange(roomCode: string): void {
@@ -249,18 +292,69 @@ export class RoomManager {
     const code = rawRoomCode.trim().toUpperCase();
     const room = this.rooms.get(code);
     if (!room) return { exists: false };
-    const connectedCount = room.state.players.filter(
-      (p) => p.isBot || p.connected
-    ).length;
+
+    const st = room.state;
+    const connectedCount = st.players.filter((p) => p.isBot || p.connected).length;
+    const activePlayerId = getActivePlayerId(st);
+    const activePlayer = activePlayerId
+      ? st.players.find((p) => p.id === activePlayerId) ?? null
+      : null;
+
+    const sectors: TournamentLiveSectorPrice[] = st.sectorOrder.map((secId) => {
+      const cfg = SECTOR_CONFIGS[secId];
+      const trackIndex = st.sectorTrackIndices[secId];
+      return {
+        sector: secId,
+        price: cfg.track[trackIndex],
+        trackIndex,
+        startIndex: cfg.startIndex,
+      };
+    });
+
+    const players: TournamentRoomPlayerSnapshot[] = st.players.map((p) => {
+      let portfolioValue = 0;
+      let totalShares = 0;
+      for (const asset of ASSET_IDS) {
+        const qty = p.shares[asset] ?? 0;
+        totalShares += qty;
+        portfolioValue += qty * getAssetPrice(st, asset);
+      }
+      const debtPenalty = p.debts * DEBT_REPAYMENT;
+      const estimatedNetWorth = p.coins + portfolioValue - debtPenalty;
+      const turnIdx = st.turnOrder.indexOf(p.id);
+      return {
+        id: p.id,
+        name: p.name,
+        avatarColor: p.avatarColor,
+        isBot: p.isBot,
+        connected: p.isBot || p.connected,
+        turnRank: turnIdx >= 0 ? turnIdx + 1 : 0,
+        coins: p.coins,
+        currentBid: p.currentBid,
+        debts: p.debts,
+        debtPenalty,
+        shares: { ...p.shares },
+        totalShares,
+        portfolioValue,
+        estimatedNetWorth,
+      };
+    });
+
     return {
       exists: true,
-      phase: room.state.phase,
-      week: room.state.week,
-      maxWeeks: room.state.maxWeeks,
-      playerCount: room.state.players.length,
+      phase: st.phase,
+      week: st.week,
+      maxWeeks: st.maxWeeks,
+      playerCount: st.players.length,
       connectedCount,
-      playerNames: room.state.players.map((p) => p.name),
-      finalStandings: room.state.finalStandings.map((s) => ({ ...s })),
+      playerNames: st.players.map((p) => p.name),
+      finalStandings: st.finalStandings.map((s) => ({ ...s })),
+      timer: this.buildPublicTimer(room),
+      sectors,
+      reksadanaPrice: getAssetPrice(st, 'reksadana'),
+      activePlayerName: activePlayer?.name ?? null,
+      players,
+      lastActivityAt: room.lastActivityAt,
     };
   }
 
@@ -322,6 +416,13 @@ export class RoomManager {
 
     client.onClose(() => {
       this.handleDisconnect(session);
+      for (const listener of this.clientDisconnectListeners) {
+        try {
+          listener(client);
+        } catch (err) {
+          console.error('[ClientDisconnect Listener Error]', err);
+        }
+      }
       this.sessions.delete(client.id);
     });
   }
@@ -509,8 +610,15 @@ export class RoomManager {
         case 'leave_room':
           this.handleLeaveRoom(session);
           break;
-        default:
-          this.sendError(session.client, `Aksi tidak dikenal: ${String(type)}`);
+        default: {
+          const customHandler =
+            typeof type === 'string' ? this.customMessageHandlers.get(type) : undefined;
+          if (customHandler) {
+            customHandler(session.client, payload);
+          } else {
+            this.sendError(session.client, `Aksi tidak dikenal: ${String(type)}`);
+          }
+        }
       }
     } catch (err) {
       const message =
